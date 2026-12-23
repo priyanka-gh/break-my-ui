@@ -1,0 +1,29 @@
+{
+  "name": "break-my-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome extension that shows how a page breaks when its data is empty, failing, slow or very long.",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "demo": "node demo/server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "node --test tests/*.unit.ts",
+    "test:e2e": "node build.mjs --test && playwright test",
+    "test": "npm run typecheck && npm run test:unit && npm run test:e2e"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

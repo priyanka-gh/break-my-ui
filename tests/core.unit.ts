@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { evaluate, isLoadingLine, skipReason } from '../src/shared/evaluate.ts';
+import { emptyLists, lengthen, longVersion, shapeOf, visibleTextKeys } from '../src/shared/mutate.ts';
+import { fixPrompt } from '../src/shared/prompt.ts';
+import type { Run, Snapshot } from '../src/shared/types.ts';
+
+const key = 'http://localhost/api/orders';
+const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
+  path: '/orders', lines: ['Orders', '5 orders', 'Asha Rao'], indicators: 0, alertVisible: false, scrollsSideways: false,
+  overflow: [], errors: [], calls: [{ key, method: 'GET', status: 200, hasItems: true, shape: {} }], longKeys: ['customer'], blocked: [], hits: 1, ...over,
+});
+
+test('emptyLists clears nested lists and the counts beside them', () => {
+  assert.deepEqual(emptyLists({ data: { orders: [1, 2], total: 2, page: 1 } }), { data: { orders: [], total: 0, page: 1 } });
+  assert.deepEqual(emptyLists([1]), []);
+});
+
+test('long text changes only the chosen fields', () => {
+  const out = lengthen([{ customer: 'Asha', status: 'New' }], new Set(['customer'])) as any;
+  assert.ok(out[0].customer.length >= 80);
+  assert.equal(out[0].status, 'New');
+  assert.ok(longVersion('A').startsWith('A '));
+});
+
+test('visibleTextKeys skips logic fields and text not on the page', () => {
+  const body = [{ customer: 'Asha Rao', status: 'New', note: 'hidden', placedAt: '2026-12-01', url: '/x' }];
+  assert.deepEqual(visibleTextKeys(body, 'asha rao New 2026-12-01 /x'), ['customer']);
+});
+
+test('error state: blank, silent, hidden, stuck and handled pages', () => {
+  const run = (over: Partial<Snapshot>) => evaluate('error', snap(), snap(over));
+  assert.equal(run({ lines: [] }).problems[0]!.title, 'Page goes blank');
+  assert.equal(run({ lines: ['Orders'] }).problems[0]!.title, 'No error message');
+  assert.equal(run({ lines: ['Orders', 'No orders yet'] }).status, 'check');
+  assert.equal(run({ lines: ['Orders', 'Loading…'], indicators: 1 }).problems[0]!.title, 'Loading never stops');
+  assert.equal(run({ lines: ['Orders', 'Something went wrong'] }).status, 'passed');
+});
+
+test('empty state: a changed number is not a message', () => {
+  assert.equal(evaluate('empty', snap(), snap({ lines: ['Orders', '0 orders'] })).status, 'problem');
+  assert.equal(evaluate('empty', snap(), snap({ lines: ['Orders', 'No orders yet'] })).status, 'passed');
+});
+
+test('slow state ignores loading indicators that are always there', () => {
+  assert.equal(evaluate('slow', snap({ indicators: 1 }), snap({ indicators: 1, lines: ['Orders'] })).status, 'problem');
+  assert.equal(evaluate('slow', snap(), snap({ indicators: 1 })).status, 'passed');
+});
+
+test('errors already on the normal page are not reported', () => {
+  const handled = { lines: ['Orders', 'Request failed, try again'] };
+  assert.equal(evaluate('error', snap({ errors: ['old'] }), snap({ ...handled, errors: ['old'] })).status, 'passed');
+  assert.equal(evaluate('error', snap(), snap({ ...handled, errors: ['new'] })).problems[0]!.title, 'Uncaught error');
+});
+
+test('states that cannot apply are skipped', () => {
+  const base = snap({ longKeys: [], calls: [{ key, method: 'GET', status: 200, hasItems: false, shape: {} }] });
+  assert.ok(skipReason('empty', base, [key]));
+  assert.ok(skipReason('long', base, [key]));
+  assert.equal(skipReason('error', base, [key]), null);
+});
+
+test('the fix prompt carries field types, not values', () => {
+  const shape = shapeOf({ orders: [{ customer: 'Asha Rao', total: 48 }] });
+  const run = { path: '/orders', targets: [key], calls: [{ key, method: 'GET', status: 200, hasItems: true, shape }] } as unknown as Run;
+  const prompt = fixPrompt(run, { id: 'x', targets: [key], ...evaluate('error', snap(), snap({ lines: [] })) });
+  assert.match(prompt, /"customer": "string"/);
+  assert.doesNotMatch(prompt, /Asha/);
+});
+
+test('only short status lines count as loading', () => {
+  for (const line of ['Loading…', 'Loading orders...', 'Background Updating...', 'Please wait']) assert.ok(isLoadingLine(line), line);
+  for (const line of ['You will see them in a loading state the first time you visit', 'Loading dock deliveries are scheduled for next Tuesday', 'Orders']) assert.ok(!isLoadingLine(line), line);
+});
+
+test('raw error output is a problem, even inside an alert', () => {
+  const dump = '{"message":"Request failed with status code 500","name":"AxiosError","stack":"AxiosError: at settle"}';
+  assert.equal(evaluate('error', snap(), snap({ lines: [dump], alertVisible: true })).problems[0]!.title, 'Raw error details shown');
+});
+
+test('a page that still looks normal is judged gently', () => {
+  assert.equal(evaluate('slow', snap(), snap()).status, 'passed');
+  assert.equal(evaluate('error', snap(), snap()).problems[0]!.title, 'Failure not mentioned');
+});

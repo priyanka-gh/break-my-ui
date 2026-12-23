@@ -1,0 +1,21 @@
+import { stateInfo, type Run, type StateResult } from './types.ts';
+
+export function fixPrompt(run: Run, result: StateResult): string {
+  const calls = run.calls.filter((c) => result.targets.includes(c.key));
+  const out = [
+    `The page ${run.path} breaks when its data is unusual. Find the cause in this codebase and fix it.`,
+    '',
+    `What was tested: ${stateInfo(result.state).change}.`,
+    '',
+    'What went wrong:',
+    ...result.problems.map((p) => `- ${p.title}${p.severity === 'check' ? ' (needs checking)' : ''}: ${p.detail}`),
+    '',
+    'What should happen:',
+    ...result.problems.map((p) => `- ${p.expected}`),
+  ];
+  if (result.errors.length) out.push('', 'Uncaught errors:', ...result.errors.map((e) => `- ${e}`));
+  out.push('', 'API calls involved, with normal response fields and types:');
+  for (const c of calls) out.push(`- ${c.method} ${new URL(c.key).pathname}`, '```json', JSON.stringify(c.shape, null, 2), '```');
+  out.push('', "Keep the page's normal behaviour the same, and follow the patterns already used in the codebase.");
+  return out.join('\n');
+}

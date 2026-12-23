@@ -1,0 +1,377 @@
+import { emptyLists, hasItems, lengthen, LONG_WORD, shapeOf, visibleTextKeys } from '../shared/mutate.ts';
+import { isLoadingLine } from '../shared/evaluate.ts';
+import { CONFIG_KEY, stateInfo, type Call, type Overflow, type PageConfig, type Snapshot } from '../shared/types.ts';
+
+declare global {
+  interface Window {
+    __breakMyUI?: { token: string; config: PageConfig | null; peek(): Snapshot; settle(): Promise<Snapshot> };
+  }
+}
+
+const SLOW_MS = 5000;
+const SLOW_LOOK_MS = 1500;
+const DEV_TOOLING = /\/(@vite|@react-refresh|@id|@fs|_next|__[^/]*|sockjs-node)(\/|$)|hot-update\.json$/;
+
+function install() {
+  let config: PageConfig | null = null;
+  try {
+    config = JSON.parse(sessionStorage.getItem(CONFIG_KEY) ?? 'null');
+  } catch {
+    // Storage is blocked or damaged: only observe.
+  }
+
+  const calls = new Map<string, Call>();
+  const bodies = new Map<string, unknown>();
+  const errors: string[] = [];
+  const blocked = new Set<string>();
+  let hits = 0;
+  let pending = 0;
+  let firstHitAt = 0;
+  let lastChange = performance.now();
+
+  const touch = () => { lastChange = performance.now(); };
+  const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+  // ---- Requests ----
+
+  const parse = (raw: string) => {
+    const url = new URL(raw, document.baseURI);
+    return { key: url.origin + url.pathname, ignore: !/^https?:$/.test(url.protocol) || DEV_TOOLING.test(url.pathname) };
+  };
+  const isWrite = (method: string) => !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  const mustBlock = (method: string, key: string) => {
+    if (!config || !isWrite(method) || config.allowWrites.includes(`${method} ${key}`)) return false;
+    blocked.add(`${method} ${key}`);
+    return true;
+  };
+  const stateFor = (method: string, key: string) => {
+    if (!config || config.state === 'baseline' || method !== 'GET' || !config.targets.includes(key)) return null;
+    hits++;
+    firstHitAt ||= performance.now();
+    return config.state;
+  };
+  const change = (json: unknown) => {
+    if (config?.state === 'empty') return emptyLists(json);
+    if (config?.state === 'long') return lengthen(json, new Set(config.longKeys));
+    return json;
+  };
+  const record = (method: string, key: string, status: number, json: unknown) => {
+    if (method !== 'GET') return;
+    calls.set(key, { key, method, status, hasItems: hasItems(json), shape: shapeOf(json) });
+    bodies.set(key, json);
+  };
+  const start = () => { pending++; touch(); };
+  const finish = () => { pending--; touch(); };
+
+  const FAILED = JSON.stringify({ error: 'Internal Server Error', message: 'Simulated by BreakMyUI' });
+  const BLOCKED = JSON.stringify({ error: 'Blocked by BreakMyUI while test data is on' });
+
+  const realFetch = window.fetch;
+  window.fetch = async function (input: RequestInfo | URL, init?: RequestInit) {
+    const request = input instanceof Request ? input : null;
+    const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
+    let info: ReturnType<typeof parse>;
+    try {
+      info = parse(request ? request.url : String(input));
+    } catch {
+      return realFetch.call(window, input, init);
+    }
+    if (info.ignore) return realFetch.call(window, input, init);
+
+    const { key } = info;
+    const fake = (status: number, statusText: string, body: string) =>
+      new Response(body, { status, statusText, headers: { 'content-type': 'application/json' } });
+    start();
+    try {
+      if (mustBlock(method, key)) return fake(403, 'Forbidden', BLOCKED);
+      const state = stateFor(method, key);
+      if (state === 'error') return fake(500, 'Internal Server Error', FAILED);
+      if (state === 'slow') {
+        const signal = init?.signal ?? request?.signal;
+        await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) return reject(signal.reason);
+          const timer = setTimeout(resolve, SLOW_MS);
+          signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+        });
+      }
+      const response = await realFetch.call(window, input, init);
+      if (method !== 'GET' || !/json/i.test(response.headers.get('content-type') ?? '')) return response;
+      let json: unknown;
+      try {
+        json = await response.clone().json();
+      } catch {
+        return response;
+      }
+      record(method, key, response.status, json);
+      if (!response.ok || (state !== 'empty' && state !== 'long')) return response;
+      const headers = new Headers(response.headers);
+      headers.delete('content-length');
+      headers.delete('content-encoding');
+      const changed = new Response(JSON.stringify(change(json)), { status: response.status, statusText: response.statusText, headers });
+      Object.defineProperty(changed, 'url', { value: response.url });
+      return changed;
+    } finally {
+      finish();
+    }
+  };
+
+  const xhr = XMLHttpRequest.prototype;
+  const realOpen = xhr.open;
+  const realSend = xhr.send;
+  const realText = Object.getOwnPropertyDescriptor(xhr, 'responseText')!.get!;
+  const realResponse = Object.getOwnPropertyDescriptor(xhr, 'response')!.get!;
+  const opened = new WeakMap<XMLHttpRequest, { method: string; key: string; async: boolean } | null>();
+
+  xhr.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) {
+    try {
+      const info = parse(String(url));
+      opened.set(this, info.ignore ? null : { method: method.toUpperCase(), key: info.key, async: rest[0] !== false });
+    } catch {
+      opened.set(this, null);
+    }
+    // Remove anything a previous use of this object overrode.
+    for (const p of ['readyState', 'status', 'statusText', 'responseText', 'response', 'getAllResponseHeaders', 'getResponseHeader']) delete (this as any)[p];
+    return (realOpen as any).call(this, method, url, ...rest);
+  };
+
+  const override = (target: XMLHttpRequest, values: Record<string, () => unknown>) => {
+    for (const [name, get] of Object.entries(values)) Object.defineProperty(target, name, { configurable: true, get });
+  };
+  const fakeXhr = (target: XMLHttpRequest, status: number, statusText: string, body: string) => {
+    override(target, {
+      readyState: () => 4,
+      status: () => status,
+      statusText: () => statusText,
+      responseText: () => body,
+      response: () => (target.responseType === 'json' ? JSON.parse(body) : body),
+      getAllResponseHeaders: () => () => 'content-type: application/json\r\n',
+      getResponseHeader: () => (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null),
+    });
+    for (const type of ['readystatechange', 'load', 'loadend']) {
+      target.dispatchEvent(type === 'readystatechange' ? new Event(type) : new ProgressEvent(type));
+    }
+  };
+
+  xhr.send = function (this: XMLHttpRequest, body?: any) {
+    const info = opened.get(this);
+    if (!info) return realSend.call(this, body);
+    const { method, key } = info;
+    const later = (run: () => void) => (info.async ? void setTimeout(run) : run());
+
+    if (mustBlock(method, key)) return later(() => fakeXhr(this, 403, 'Forbidden', BLOCKED));
+    const state = stateFor(method, key);
+    start();
+    if (state === 'error') return later(() => { fakeXhr(this, 500, 'Internal Server Error', FAILED); finish(); });
+
+    let ended = false;
+    const end = () => { if (!ended) { ended = true; finish(); } };
+    const json = () => {
+      const raw = realResponse.call(this);
+      return this.responseType === 'json' ? raw : JSON.parse(realText.call(this));
+    };
+    const readable = () => this.responseType === '' || this.responseType === 'text' || this.responseType === 'json';
+    this.addEventListener('loadend', () => {
+      try {
+        if (readable() && this.status && /json/i.test(this.getResponseHeader('content-type') ?? '')) record(method, key, this.status, json());
+      } catch {
+        // Not JSON after all.
+      }
+      end();
+    }, { once: true });
+
+    if (state === 'empty' || state === 'long') {
+      const changed = () => {
+        if (this.readyState !== 4 || this.status < 200 || this.status >= 300) return null;
+        try {
+          return { value: change(json()) };
+        } catch {
+          return null;
+        }
+      };
+      if (readable() && this.responseType !== 'json') {
+        override(this, { responseText: () => { const c = changed(); return c ? JSON.stringify(c.value) : realText.call(this); } });
+      }
+      if (readable()) {
+        override(this, {
+          response: () => {
+            const c = changed();
+            if (!c) return realResponse.call(this);
+            return this.responseType === 'json' ? c.value : JSON.stringify(c.value);
+          },
+        });
+      }
+    }
+    if (state === 'slow' && info.async) {
+      setTimeout(() => {
+        // The app may have aborted or reused the request while it was held.
+        if (opened.get(this) === info && this.readyState === 1) realSend.call(this, body);
+        else end();
+      }, SLOW_MS);
+      return;
+    }
+    return realSend.call(this, body);
+  };
+
+  const realBeacon = navigator.sendBeacon;
+  navigator.sendBeacon = function (url: string | URL, data?: BodyInit | null) {
+    try {
+      if (mustBlock('POST', parse(String(url)).key)) return true;
+    } catch {
+      // Let the browser report a bad address.
+    }
+    return realBeacon.call(navigator, url, data);
+  };
+
+  // ---- Watching the page ----
+
+  window.addEventListener('error', (e) => {
+    if (!(e instanceof ErrorEvent) || !e.message) return;
+    const file = e.filename && URL.canParse(e.filename) ? new URL(e.filename).pathname : '';
+    errors.push(e.message.slice(0, 300) + (file ? ` (${file}:${e.lineno})` : ''));
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    errors.push(`Unhandled promise rejection: ${String((e.reason as Error)?.message ?? e.reason)}`.slice(0, 300));
+  });
+  new MutationObserver(touch).observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+
+  const visible = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  };
+  const describe = (el: Element) => {
+    if (el.id) return `<${el.localName} id="${el.id}">`;
+    const cls = [...el.classList].slice(0, 2).join(' ');
+    return cls ? `<${el.localName} class="${cls}">` : `<${el.localName}>`;
+  };
+  // Developer panels are not part of the page a user sees.
+  const DEVTOOLS = '.tsqd-parent-container, .TanStackRouterDevtools, nextjs-portal, vite-error-overlay';
+  const inDevtools = (el: Element) => !!el.closest(DEVTOOLS);
+  const linesOf = (el: HTMLElement | null) => (el?.innerText ?? '').split(/[\n\t]+/).map((l) => l.trim()).filter(Boolean);
+  const readLines = () => {
+    const lines = linesOf(document.body);
+    for (const panel of document.querySelectorAll<HTMLElement>(DEVTOOLS)) {
+      for (const line of linesOf(panel)) {
+        const at = lines.lastIndexOf(line);
+        if (at >= 0) lines.splice(at, 1);
+      }
+    }
+    return lines;
+  };
+
+  function countIndicators(lines: string[]) {
+    if (!document.body) return 0;
+    const found = new Set<Element>();
+    const selector = '[aria-busy="true"],[role="progressbar"],progress,' + ['spinner', 'skeleton', 'loading', 'loader', 'shimmer'].map((n) => `[class*="${n}" i]`).join(',');
+    for (const el of document.body.querySelectorAll(selector)) if (visible(el) && !inDevtools(el)) found.add(el);
+    for (const a of document.getAnimations()) {
+      const effect = a.effect as KeyframeEffect | null;
+      if (effect?.target && effect.getTiming().iterations === Infinity && document.body.contains(effect.target) && visible(effect.target) && !inDevtools(effect.target)) found.add(effect.target);
+    }
+    return found.size + lines.filter(isLoadingLine).length;
+  }
+
+  function findOverflow(): Overflow[] {
+    const found = new Map<string, Overflow>();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, (n) =>
+      n.nodeValue?.includes(LONG_WORD) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP);
+    while (walker.nextNode()) {
+      const parent = walker.currentNode.parentElement;
+      if (!parent || !visible(parent)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      let right = range.getBoundingClientRect().right;
+      let ellipsis = false;
+      for (let el: Element | null = parent; el && el !== document.documentElement; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        const inline = style.display === 'inline' || style.display === 'contents';
+        const box = el.getBoundingClientRect();
+        if (style.textOverflow === 'ellipsis' || style.webkitLineClamp !== 'none') ellipsis = true;
+        if (!inline && right > box.right + 2) {
+          if (style.overflowX === 'auto' || style.overflowX === 'scroll') break;
+          const clipped = style.overflowX === 'hidden' || style.overflowX === 'clip';
+          if (!(clipped && ellipsis)) {
+            const element = describe(el);
+            found.set(element, { kind: clipped ? 'cut' : 'overflow', element });
+          }
+          break;
+        }
+        if (style.position === 'absolute' || style.position === 'fixed') break;
+        if (!inline) right = Math.max(right, box.right);
+      }
+    }
+    return [...found.values()];
+  }
+
+  function peek(): Snapshot {
+    const lines = readLines();
+    const text = lines.join('\n');
+    const root = document.scrollingElement;
+    const alertVisible = [...document.querySelectorAll<HTMLElement>('[role="alert"]')].some((el) => visible(el) && el.innerText.trim());
+    return {
+      path: location.pathname,
+      lines,
+      indicators: countIndicators(lines),
+      alertVisible,
+      scrollsSideways: !!root && root.scrollWidth > root.clientWidth + 1,
+      overflow: config?.state === 'long' && document.body ? findOverflow() : [],
+      errors: [...new Set(errors)],
+      calls: [...calls.values()],
+      longKeys: [...new Set([...bodies.values()].flatMap((b) => visibleTextKeys(b, text)))],
+      blocked: [...blocked],
+      hits,
+    };
+  }
+
+  /** Waits until the page has reacted, then describes it. */
+  async function settle(): Promise<Snapshot> {
+    const limit = performance.now() + 12_000;
+    while (performance.now() < limit) {
+      await wait(100);
+      const now = performance.now();
+      if (config?.state === 'slow') {
+        if (firstHitAt ? now - firstHitAt >= SLOW_LOOK_MS : document.readyState === 'complete' && pending === 0 && now - lastChange > 3000) break;
+        continue;
+      }
+      if (document.readyState !== 'complete' || pending > 0 || now - lastChange < 700) continue;
+      // Data libraries often retry failed calls while still showing a spinner.
+      if (config?.state === 'error' && countIndicators(readLines()) > config.baseIndicators) continue;
+      break;
+    }
+    return peek();
+  }
+
+  // ---- Banner ----
+
+  function showBanner() {
+    if (!config || config.state === 'baseline') return;
+    // Outside <body>, so it is never read as part of the page.
+    const host = document.createElement('breakmyui-banner');
+    const shadow = host.attachShadow({ mode: 'open' });
+    const style = new CSSStyleSheet();
+    style.replaceSync(`
+      div { position: fixed; z-index: 2147483647; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 16px; align-items: center;
+        max-width: calc(100vw - 32px); box-sizing: border-box; padding: 8px 8px 8px 16px; border-radius: 8px; background: #17201c; color: #fff; font: 13px/1.4 system-ui, sans-serif; }
+      button { font: inherit; font-weight: 600; color: #17201c; background: #fff; border: 0; border-radius: 5px; padding: 5px 12px; cursor: pointer; }
+      button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }`);
+    shadow.adoptedStyleSheets = [style];
+    const bar = document.createElement('div');
+    bar.setAttribute('role', 'status');
+    const label = document.createElement('span');
+    label.textContent = `Test data is on: ${stateInfo(config.state).name}`;
+    const reset = document.createElement('button');
+    reset.textContent = 'Reset';
+    reset.addEventListener('click', () => {
+      sessionStorage.removeItem(CONFIG_KEY);
+      location.reload();
+    });
+    bar.append(label, reset);
+    shadow.append(bar);
+    document.documentElement.append(host);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showBanner, { once: true });
+  else showBanner();
+
+  Object.defineProperty(window, '__breakMyUI', { value: { token: config?.token ?? '', config, peek, settle } });
+}
+
+if (!window.__breakMyUI) install();

@@ -1,0 +1,112 @@
+export type StateId = 'empty' | 'error' | 'slow' | 'long';
+
+export const STATES: { id: StateId; name: string; change: string }[] = [
+  { id: 'empty', name: 'Empty', change: 'Every list in the response was empty' },
+  { id: 'error', name: 'Error', change: 'The call returned a 500 error' },
+  { id: 'slow', name: 'Slow', change: 'The response was held back for 5 seconds' },
+  { id: 'long', name: 'Long text', change: 'Displayed names and labels were about 80 characters long' },
+];
+
+export const stateInfo = (id: StateId) => STATES.find((s) => s.id === id)!;
+
+export const CONFIG_KEY = '__breakmyui';
+
+/** Written to the tab's sessionStorage so the page script can read it before the app starts. */
+export interface PageConfig {
+  token: string;
+  state: StateId | 'baseline';
+  /** Calls to change, as origin + pathname. */
+  targets: string[];
+  /** Response fields whose text is visible on the page. */
+  longKeys: string[];
+  /** Write calls the developer has allowed, as "POST origin/path". */
+  allowWrites: string[];
+  /** Loading indicators on the normal page, so permanent ones are ignored. */
+  baseIndicators: number;
+}
+
+export interface Call {
+  key: string;
+  method: string;
+  status: number;
+  hasItems: boolean;
+  /** Field names and types only, never values. */
+  shape: unknown;
+}
+
+export interface Overflow {
+  kind: 'overflow' | 'cut';
+  element: string;
+}
+
+export interface Snapshot {
+  path: string;
+  lines: string[];
+  indicators: number;
+  alertVisible: boolean;
+  scrollsSideways: boolean;
+  overflow: Overflow[];
+  errors: string[];
+  calls: Call[];
+  longKeys: string[];
+  blocked: string[];
+  /** Number of target calls that were changed. */
+  hits: number;
+}
+
+export interface Problem {
+  /** "check" means the rules could not be sure. */
+  severity: 'problem' | 'check';
+  title: string;
+  detail: string;
+  expected: string;
+}
+
+export interface StateResult {
+  /** Unique within a run. */
+  id: string;
+  state: StateId;
+  /** The calls that were changed. */
+  targets: string[];
+  status: 'passed' | 'problem' | 'check' | 'skipped';
+  problems: Problem[];
+  errors: string[];
+  note: string;
+  screenshot?: string;
+}
+
+export interface Run {
+  status: 'running' | 'done' | 'stopped' | 'failed' | 'nocalls';
+  origin: string;
+  path: string;
+  step: number;
+  total: number;
+  current: string;
+  message: string;
+  baselineShot?: string;
+  screenshotsMissing: boolean;
+  calls: Call[];
+  targets: string[];
+  longKeys: string[];
+  baseIndicators: number;
+  results: StateResult[];
+  blocked: string[];
+}
+
+export type Message =
+  | { type: 'run'; tabId: number; targets?: string[] }
+  | { type: 'stop'; tabId: number }
+  | { type: 'apply'; tabId: number; state: StateId; targets: string[]; longKeys: string[]; baseIndicators: number }
+  | { type: 'reset'; tabId: number }
+  | { type: 'register'; pattern: string };
+
+/** The app's own browser storage, kept so that fake data never outlives a test. */
+export interface SavedStorage {
+  origin: string;
+  local: Record<string, string>;
+  session: Record<string, string>;
+}
+
+export const runKey = (tabId: number) => `run:${tabId}`;
+export const savedKey = (tabId: number) => `saved:${tabId}`;
+export const allowKey = (origin: string) => `allow:${origin}`;

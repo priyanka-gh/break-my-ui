@@ -1,0 +1,100 @@
+import { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+
+interface Order { id: number; customer: string; item: string; status: string; total: number }
+interface Reply { orders: Order[]; total: number }
+
+const useXhr = new URLSearchParams(location.search).has('xhr');
+
+function getOrders(): Promise<{ ok: boolean; body: Reply }> {
+  if (!useXhr) return fetch('/api/orders').then(async (r) => ({ ok: r.ok, body: await r.json() }));
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', '/api/orders');
+    xhr.onload = () => resolve({ ok: xhr.status < 400, body: JSON.parse(xhr.responseText) });
+    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.send();
+  });
+}
+
+const Rows = ({ orders }: { orders: Order[] }) => (
+  <table>
+    <thead><tr><th>Order</th><th>Customer</th><th>Item</th><th>Status</th><th>Total</th></tr></thead>
+    <tbody>
+      {orders.map((o) => (
+        <tr key={o.id}><td>#{o.id}</td><td className="customer">{o.customer}</td><td>{o.item}</td><td>{o.status}</td><td>${o.total}</td></tr>
+      ))}
+    </tbody>
+  </table>
+);
+
+/** Four planted bugs, one per state. */
+function BrokenOrders() {
+  const [data, setData] = useState<Reply | null>(null);
+  useEffect(() => {
+    // Bug (Error): never checks whether the call worked, so rendering crashes.
+    void getOrders().then(({ body }) => setData(body));
+  }, []);
+  // Bug (Slow): shows only the heading while waiting.
+  if (!data) return <><h1>Orders</h1></>;
+  return (
+    <>
+      <h1>Orders</h1>
+      <p>{data.total} orders</p>
+      {/* Bug (Empty): a table header with no rows. Bug (Long text): cells never wrap; see .broken in demo.css. */}
+      <div className="card broken"><Rows orders={data.orders} /></div>
+    </>
+  );
+}
+
+function FixedOrders() {
+  const [data, setData] = useState<Reply | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = () => {
+    setFailed(false);
+    getOrders().then(({ ok, body }) => (ok ? setData(body) : setFailed(true)), () => setFailed(true));
+  };
+  useEffect(load, []);
+  return (
+    <>
+      <h1>Orders</h1>
+      {failed ? (
+        <div role="alert"><p>We couldn't load your orders.</p><button onClick={load}>Try again</button></div>
+      ) : !data ? (
+        <p role="status">Loading orders…</p>
+      ) : data.orders.length === 0 ? (
+        <p>No orders yet. New orders will appear here.</p>
+      ) : (
+        <><p>{data.total} orders</p><div className="card"><Rows orders={data.orders} /></div></>
+      )}
+    </>
+  );
+}
+
+/** Two calls, and a copy of the orders kept in localStorage. Fails badly on each call separately. */
+function SavedOrders() {
+  const [me, setMe] = useState<{ name: string } | null>(null);
+  const [failure, setFailure] = useState('');
+  useEffect(() => {
+    void fetch('/api/me').then(async (r) => (r.ok ? setMe(await r.json()) : setFailure(JSON.stringify({ message: 'Request failed with status 500', stack: 'Error: Request failed at getUser (http://localhost/app.js:1:1)' }))));
+  }, []);
+  if (failure) return <>{failure}</>;
+  return me ? <><p>Signed in as {me.name}</p><SavedList /></> : <p>Loading…</p>;
+}
+function SavedList() {
+  const [orders, setOrders] = useState<Order[]>(() => JSON.parse(localStorage.getItem('orders') ?? '[]'));
+  useEffect(() => {
+    void getOrders().then(({ ok, body }) => {
+      if (!ok) return;
+      setOrders(body.orders);
+      localStorage.setItem('orders', JSON.stringify(body.orders));
+    });
+  }, []);
+  return <><h1>Orders</h1>{orders.length ? <Rows orders={orders} /> : <p>No orders yet. New orders will appear here.</p>}</>;
+}
+
+// A write on page load, to prove that BreakMyUI blocks it during a run.
+if (location.pathname !== '/static') void fetch('/api/visits', { method: 'POST' });
+
+const pages: Record<string, React.ReactNode> = { '/fixed': <FixedOrders />, '/saved': <SavedOrders />, '/static': <h1>No API calls here</h1> };
+createRoot(document.getElementById('root')!).render(pages[location.pathname] ?? <BrokenOrders />);
