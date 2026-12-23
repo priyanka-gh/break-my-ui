@@ -1,7 +1,8 @@
 import { emptyLists, hasItems, lengthen, LONG_WORD, shapeOf, visibleTextKeys } from '../shared/mutate.ts';
 import { isLoadingLine } from '../shared/evaluate.ts';
+import { askForOtherLanguage, findOverflow, flipPage, lengthenPage, pageText } from './language.ts';
 import { copyDatabases, dropCopies, useCopies } from './databases.ts';
-import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Overflow, type PageConfig, type Snapshot } from '../shared/types.ts';
+import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Flip, type Overflow, type PageConfig, type Snapshot } from '../shared/types.ts';
 
 declare global {
   interface Window {
@@ -23,6 +24,7 @@ function install() {
 
   try {
     if (config) useCopies(config.token);
+    if (config?.state === 'language') askForOtherLanguage();
     const drop = sessionStorage.getItem(DROP_KEY);
     sessionStorage.removeItem(DROP_KEY);
     void dropCopies(drop).catch(() => {});
@@ -284,50 +286,77 @@ function install() {
     return found.size + lines.filter(isLoadingLine).length;
   }
 
-  function findOverflow(): Overflow[] {
-    const found = new Map<string, Overflow>();
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, (n) =>
-      n.nodeValue?.includes(LONG_WORD) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP);
-    while (walker.nextNode()) {
-      const parent = walker.currentNode.parentElement;
-      if (!parent || !visible(parent)) continue;
-      const range = document.createRange();
-      range.selectNodeContents(walker.currentNode);
-      let right = range.getBoundingClientRect().right;
-      let ellipsis = false;
-      for (let el: Element | null = parent; el && el !== document.documentElement; el = el.parentElement) {
-        const style = getComputedStyle(el);
-        const inline = style.display === 'inline' || style.display === 'contents';
-        const box = el.getBoundingClientRect();
-        if (style.textOverflow === 'ellipsis' || style.webkitLineClamp !== 'none') ellipsis = true;
-        if (!inline && right > box.right + 2) {
-          if (style.overflowX === 'auto' || style.overflowX === 'scroll') break;
-          const clipped = style.overflowX === 'hidden' || style.overflowX === 'clip';
-          if (!(clipped && ellipsis)) {
-            const element = describe(el);
-            found.set(element, { kind: clipped ? 'cut' : 'overflow', element });
-          }
-          break;
-        }
-        if (style.position === 'absolute' || style.position === 'fixed') break;
-        if (!inline) right = Math.max(right, box.right);
-      }
+  const textWith = (word: string) => {
+    const found: Text[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) if ((walker.currentNode as Text).data.includes(word)) found.push(walker.currentNode as Text);
+    return found;
+  };
+  const listOverflow = (found: Map<Element, Overflow['kind']>, known?: Map<Element, Overflow['kind']>): Overflow[] => {
+    const unique = new Map<string, Overflow>();
+    for (const [el, kind] of found) if (!known?.has(el)) unique.set(describe(el), { kind, element: describe(el) });
+    return [...unique.values()];
+  };
+
+  /** True for text that came from an API response, which nobody translates. */
+  function dataTest() {
+    const values = new Set<string>();
+    const collect = (v: unknown): void => {
+      if (values.size > 2000) return;
+      if (typeof v === 'string') { if (v.trim().length > 1) values.add(v.trim().toLowerCase()); }
+      else if (v && typeof v === 'object') Object.values(v).forEach(collect);
+    };
+    bodies.forEach(collect);
+    const longer = [...values].filter((v) => v.length > 3);
+    return (text: string) => {
+      const plain = text.trim().toLowerCase();
+      return values.has(plain) || longer.some((v) => plain.includes(v));
+    };
+  }
+
+  let flip: Flip | null = null;
+  let strained: Overflow[] = [];
+
+  /** Applies the language states, which change the finished page rather than its data. */
+  async function transform() {
+    if (!document.body) return;
+    const own = () => pageText(dataTest(), visible, inDevtools);
+    if (config?.state === 'rtl') {
+      const nodes = own();
+      const before = findOverflow(nodes, visible);
+      flip = await flipPage(nodes, describe, wait);
+      if (!flip?.already) strained = listOverflow(findOverflow(nodes, visible), before);
     }
-    return [...found.values()];
+    if (config?.state === 'translated') {
+      const nodes = own();
+      const before = findOverflow(nodes, visible, true);
+      lengthenPage(nodes);
+      await wait(400);
+      strained = listOverflow(findOverflow(nodes, visible, true), before);
+      // Keep up with the app while someone looks around during a replay.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      new MutationObserver(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => lengthenPage(own()), 100);
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
   }
 
   function peek(): Snapshot {
     const lines = readLines();
     const text = lines.join('\n');
+    const isData = dataTest();
     const root = document.scrollingElement;
     const alertVisible = [...document.querySelectorAll<HTMLElement>('[role="alert"]')].some((el) => visible(el) && el.innerText.trim());
     return {
       path: location.pathname,
       lines,
+      uiLines: lines.filter((l) => /\p{L}{2}/u.test(l) && !isData(l)),
+      flip,
       indicators: countIndicators(lines),
       alertVisible,
       scrollsSideways: !!root && root.scrollWidth > root.clientWidth + 1,
-      overflow: config?.state === 'long' && document.body ? findOverflow() : [],
+      overflow: config?.state === 'long' && document.body ? listOverflow(findOverflow(textWith(LONG_WORD), visible)) : strained,
       errors: [...new Set(errors)],
       calls: [...calls.values()],
       longKeys: [...new Set([...bodies.values()].flatMap((b) => visibleTextKeys(b, text)))],
@@ -336,8 +365,7 @@ function install() {
     };
   }
 
-  /** Waits until the page has reacted, then describes it. */
-  async function settle(): Promise<Snapshot> {
+  async function quiet() {
     const limit = performance.now() + 12_000;
     while (performance.now() < limit) {
       await wait(100);
@@ -349,12 +377,20 @@ function install() {
       // Apps can pause between starting up and making their first call.
       const waiting = config?.targets.some((key) => !seen.has(key));
       // A slow font or image can hold up "complete" long after the page is usable.
-      const quiet = waiting ? 3000 : document.readyState === 'complete' ? 700 : 2000;
-      if (document.readyState === 'loading' || pending > 0 || now - lastChange < quiet) continue;
+      const needed = waiting ? 3000 : document.readyState === 'complete' ? 700 : 2000;
+      if (document.readyState === 'loading' || pending > 0 || now - lastChange < needed) continue;
       // Data libraries often retry failed calls while still showing a spinner.
       if (config && failure && countIndicators(readLines()) > config.baseIndicators) continue;
       break;
     }
+  }
+
+  // Runs by itself, so that replays change the page too.
+  const changed = config?.state === 'rtl' || config?.state === 'translated' ? quiet().then(transform) : null;
+
+  /** Waits until the page has reacted, then describes it. */
+  async function settle(): Promise<Snapshot> {
+    await (changed ?? quiet());
     return peek();
   }
 

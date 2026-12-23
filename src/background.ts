@@ -1,7 +1,7 @@
 import { evaluate, keepsReloading, skipReason } from './shared/evaluate.ts';
 import {
   allowKey, CONFIG_KEY, DROP_KEY, runKey, savedKey, stateInfo, STATES,
-  type Message, type PageConfig, type Run, type Snapshot, type SavedStorage, type StateId, type StateResult,
+  type Message, type ModeId, type PageConfig, type Run, type Snapshot, type SavedStorage, type StateId, type StateResult,
 } from './shared/types.ts';
 
 class Stopped extends Error {}
@@ -149,7 +149,7 @@ const allowedWrites = async (origin: string): Promise<string[]> => {
   return ((await chrome.storage.local.get(key))[key] as string[] | undefined) ?? [];
 };
 
-async function runChecks(tabId: number, only?: string[]) {
+async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
   if (active.has(tabId)) return;
   const control = { stopped: false };
   active.set(tabId, control);
@@ -181,27 +181,37 @@ async function runChecks(tabId: number, only?: string[]) {
     run.targets = working.map((c) => c.key).filter((k) => !only || only.includes(k));
     run.longKeys = base.longKeys;
     run.baseIndicators = base.indicators;
-    if (!run.targets.length) {
-      run.status = 'nocalls';
-      run.message = base.calls.length
+    const notes: string[] = [];
+    if (!run.targets.length && modes.includes('data')) {
+      const reason = base.calls.length
         ? 'The API calls on this page are already failing. Get the normal page working, then try again.'
         : 'This page made no JSON GET calls from the browser. Data loaded on the server or through GraphQL is not supported yet.';
-      return;
+      if (!modes.includes('language')) {
+        run.status = 'nocalls';
+        run.message = reason;
+        return;
+      }
+      notes.push(`Data checks were skipped. ${reason}`);
     }
     run.baselineShot = await screenshot(tabId);
     run.screenshotsMissing = !run.baselineShot;
 
     // One call at a time, or the first failure on the page hides all the others.
-    const notes: string[] = [];
     const plan: { state: StateId; name: string; targets: string[] }[] = [];
-    for (const { id: state, name } of STATES) {
+    for (const { id: state, name, mode } of STATES) {
+      if (!modes.includes(mode)) continue;
+      if (mode === 'language') {
+        plan.push({ state, name, targets: [] });
+        continue;
+      }
+      if (!run.targets.length) continue;
       const each = state === 'empty' ? working.filter((c) => c.hasItems && run.targets.includes(c.key)).map((c) => c.key) : run.targets;
       if (state === 'long' || state === 'loggedout' || each.length < 2) plan.push({ state, name, targets: each.length ? each : run.targets });
       else plan.push(...each.slice(0, MAX_CALLS).map((key) => ({ state, name, targets: [key] })));
     }
     run.total = plan.length;
     if (tooLarge.length) notes.push(`These databases were too large to copy, so the app started with them empty: ${tooLarge.join(', ')}.`);
-    if (run.targets.length > MAX_CALLS) notes.push( `This page makes ${run.targets.length} calls. Only the first ${MAX_CALLS} were tested one by one; pick a call above to test another.`);
+    if (modes.includes('data') && run.targets.length > MAX_CALLS) notes.push( `This page makes ${run.targets.length} calls. Only the first ${MAX_CALLS} were tested one by one; pick a call above to test another.`);
     run.message = notes.join(' ');
 
     for (const { state, name, targets } of plan) {
@@ -267,7 +277,7 @@ async function register(pattern: string) {
 async function handle(message: Message) {
   await ready;
   switch (message.type) {
-    case 'run': return runChecks(message.tabId, message.targets);
+    case 'run': return runChecks(message.tabId, message.modes, message.targets);
     case 'stop': {
       const control = active.get(message.tabId);
       if (control) control.stopped = true;

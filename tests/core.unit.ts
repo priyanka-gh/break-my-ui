@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evaluate, isLoadingLine, skipReason } from '../src/shared/evaluate.ts';
 import { emptyLists, lengthen, longVersion, shapeOf, visibleTextKeys } from '../src/shared/mutate.ts';
+import { translate } from '../src/page/language.ts';
 import { fixPrompt } from '../src/shared/prompt.ts';
 import type { Run, Snapshot } from '../src/shared/types.ts';
 
 const key = 'http://localhost/api/orders';
 const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
-  path: '/orders', lines: ['Orders', '5 orders', 'Asha Rao'], indicators: 0, alertVisible: false, scrollsSideways: false,
+  path: '/orders', lines: ['Orders', '5 orders', 'Asha Rao'], uiLines: ['Orders', 'Add order', 'Sign out'], flip: null, indicators: 0, alertVisible: false, scrollsSideways: false,
   overflow: [], errors: [], calls: [{ key, method: 'GET', status: 200, hasItems: true, shape: {} }], longKeys: ['customer'], blocked: [], hits: 1, ...over,
 });
 
@@ -93,4 +94,16 @@ test('access messages count only for the state they fit', () => {
   assert.equal(evaluate('forbidden', snap(), snap(page)).status, 'passed');
   assert.equal(evaluate('error', snap(), snap(page)).status, 'check');
   assert.equal(evaluate('loggedout', snap(), snap({ lines: ['Orders', 'Your session has ended'] })).status, 'passed');
+});
+
+test('translated text grows and keeps its spacing', () => {
+  assert.ok(translate('Save').length >= 7);
+  assert.ok(!translate('Settings').includes(' '));
+  assert.ok(translate(' Save changes ').startsWith(' S') && translate(' Save changes ').endsWith(' '));
+});
+
+test('untranslated text is found only when the page changed language', () => {
+  assert.equal(evaluate('language', snap(), snap()).status, 'skipped');
+  assert.equal(evaluate('language', snap(), snap({ uiLines: ['Bestellungen', 'Neu', 'Sign out'] })).status, 'check');
+  assert.equal(evaluate('language', snap(), snap({ uiLines: ['Bestellungen', 'Neu', 'Abmelden'] })).status, 'passed');
 });

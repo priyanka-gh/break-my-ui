@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { fixPrompt } from '../shared/prompt.ts';
-import { allowKey, stateInfo, STATES, type Run, type StateId, type StateResult } from '../shared/types.ts';
+import { allowKey, MODES, stateInfo, STATES, type ModeId, type Run, type StateId, type StateResult } from '../shared/types.ts';
 import { send, useTab, type Page } from './useTab.ts';
 
 const STATUS_WORD = { problem: 'Problem', check: 'Check this', passed: 'Passed', skipped: 'Skipped' } as const;
@@ -12,6 +12,7 @@ const named = (run: Run, r: StateResult) => (run.targets.length > 1 && r.targets
 export function App() {
   const { tabId, page, run, refresh } = useTab();
   const [failure, setFailure] = useState('');
+  const [modes, setModes] = useState<ModeId[]>(MODES.map((m) => m.id));
   const [open, setOpen] = useState<string | null>(null);
 
   const attempt = async (task: () => Promise<unknown>) => {
@@ -38,7 +39,7 @@ export function App() {
 
   const report = run && run.origin === page.origin && run.path === page.path ? run : null;
   const config = page.config && page.config.state !== 'baseline' ? page.config : null;
-  const start = (targets?: string[]) => attempt(() => send({ type: 'run', tabId, targets }));
+  const start = (targets?: string[]) => attempt(() => send({ type: 'run', tabId, modes, targets }));
   const reset = () => attempt(() => send({ type: 'reset', tabId }));
   const show = (state: StateId, from: { targets: string[]; longKeys: string[]; baseIndicators: number }) =>
     attempt(() => send({ type: 'apply', tabId, state, targets: from.targets, longKeys: from.longKeys, baseIndicators: from.baseIndicators }));
@@ -58,7 +59,7 @@ export function App() {
         <Detail run={report} result={detail} onBack={() => setOpen(null)} onReplay={() => replay(detail)} />
       ) : (
         <>
-          <Start key={page.origin + page.path} page={page} canTry={!config} onRun={start} onTry={(state, targets) => show(state, { targets, longKeys: page.snap.longKeys, baseIndicators: page.snap.indicators })} />
+          <Start key={page.origin + page.path} page={page} canTry={!config} modes={modes} onModes={setModes} onRun={start} onTry={(state, targets) => show(state, { targets, longKeys: page.snap.longKeys, baseIndicators: page.snap.indicators })} />
           {report && <Report run={report} onOpen={setOpen} onReplay={replay} />}
         </>
       )}
@@ -113,19 +114,30 @@ function Blocked({ page, tabId, attempt, refresh }: { page: Page; tabId: number;
   );
 }
 
-function Start({ page, canTry, onRun, onTry }: {
+function Start({ page, canTry, modes, onModes, onRun, onTry }: {
   page: Extract<Page, { kind: 'ready' }>;
   canTry: boolean;
+  modes: ModeId[];
+  onModes: (modes: ModeId[]) => void;
   onRun: (targets?: string[]) => void;
   onTry: (state: StateId, targets: string[]) => void;
 }) {
   const [target, setTarget] = useState('');
   const calls = page.snap.calls;
   const chosen = calls.some((c) => c.key === target) ? target : '';
+  const states = STATES.filter((s) => modes.includes(s.mode) && (s.mode !== 'data' || calls.length > 0));
   return (
     <section>
-      <button className="primary" onClick={() => onRun(chosen ? [chosen] : undefined)}>Break this page</button>
-      {calls.length > 0 && (
+      <button className="primary" disabled={!modes.length} onClick={() => onRun(chosen ? [chosen] : undefined)}>Break this page</button>
+      <div className="modes" role="group" aria-label="What to test">
+        {MODES.map((m) => (
+          <label key={m.id} className="check">
+            <input type="checkbox" checked={modes.includes(m.id)} onChange={(e) => onModes(MODES.map((x) => x.id).filter((id) => (id === m.id ? e.target.checked : modes.includes(id))))} />
+            {m.name}
+          </label>
+        ))}
+      </div>
+      {calls.length > 0 && modes.includes('data') && (
         <label className="field">
           <span>API calls to change</span>
           <select value={chosen} onChange={(e) => setTarget(e.target.value)}>
@@ -134,12 +146,12 @@ function Start({ page, canTry, onRun, onTry }: {
           </select>
         </label>
       )}
-      {calls.length > 0 && canTry && (
+      {states.length > 0 && canTry && (
         <div className="field" role="group" aria-label="Look at one state">
           <span>Or look at one state</span>
           <div className="chips">
-            {STATES.map((s) => (
-              <button key={s.id} className="small" onClick={() => onTry(s.id, chosen ? [chosen] : calls.map((c) => c.key))}>{s.name}</button>
+            {states.map((s) => (
+              <button key={s.id} className="small" onClick={() => onTry(s.id, s.mode === 'language' ? [] : chosen ? [chosen] : calls.map((c) => c.key))}>{s.name}</button>
             ))}
           </div>
         </div>

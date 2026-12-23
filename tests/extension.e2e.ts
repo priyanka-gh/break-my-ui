@@ -27,7 +27,8 @@ const test = base.extend<{ context: BrowserContext; panelFor: (path: string) => 
   },
 });
 
-const runAll = async (app: Page, panel: Page) => {
+const runAll = async (app: Page, panel: Page, skip?: 'Data' | 'Language') => {
+  if (skip) await panel.getByRole('checkbox', { name: skip }).uncheck();
   await panel.getByRole('button', { name: 'Break this page' }).click();
   await app.bringToFront();
   await expect(panel.getByRole('region', { name: 'Report' })).toBeVisible({ timeout: 60_000 });
@@ -36,7 +37,7 @@ const runAll = async (app: Page, panel: Page) => {
 for (const path of ['/orders', '/orders?xhr=1']) {
   test(`finds every planted bug on ${path}`, async ({ panelFor }) => {
     const { app, panel } = await panelFor(path);
-    await runAll(app, panel);
+    await runAll(app, panel, 'Language');
     await expect(panel.getByRole('heading', { level: 2 })).toHaveText('6 problems in 6 checks');
     for (const title of ['Empty: no message shown', 'Error: page goes blank', 'Slow: no loading indicator', 'Long text: text overflows', 'Logged out: page goes blank', 'No permission: page goes blank']) {
       await expect(panel.getByRole('heading', { name: title })).toBeVisible();
@@ -47,9 +48,10 @@ for (const path of ['/orders', '/orders?xhr=1']) {
 for (const path of ['/fixed', '/fixed?xhr=1', '/fixed?slowfile=1']) {
   test(`reports nothing on ${path}`, async ({ panelFor }) => {
     const { app, panel } = await panelFor(path);
-    await runAll(app, panel);
-    await expect(panel.getByRole('heading', { level: 2 })).toHaveText('0 problems in 6 checks');
-    await expect(panel.locator('[data-status="passed"]')).toHaveCount(6);
+    const all = path === '/fixed';
+    await runAll(app, panel, all ? undefined : 'Language');
+    await expect(panel.getByRole('heading', { level: 2 })).toHaveText(`0 problems in ${all ? 8 : 6} checks`);
+    await expect(panel.locator('[data-status="passed"]')).toHaveCount(all ? 8 : 6);
   });
 }
 
@@ -57,7 +59,7 @@ test('blocks writes during a run and restores the normal page', async ({ panelFo
   const { app, panel } = await panelFor('/orders');
   let writes = 0;
   app.on('request', (r) => { if (r.method() === 'POST') writes++; });
-  await runAll(app, panel);
+  await runAll(app, panel, 'Language');
   await expect(app.getByText('Asha Rao')).toBeVisible();
   // Only the final, normal reload may write.
   await expect.poll(() => writes).toBe(1);
@@ -66,7 +68,7 @@ test('blocks writes during a run and restores the normal page', async ({ panelFo
 
 test('shows screenshots, replays a problem and resets', async ({ panelFor }) => {
   const { app, panel } = await panelFor('/orders');
-  await runAll(app, panel);
+  await runAll(app, panel, 'Language');
   await panel.bringToFront();
   await panel.screenshot({ path: 'test-results/panel-report.png', fullPage: true });
   await panel.getByRole('button', { name: 'Details for Error' }).click();
@@ -92,6 +94,7 @@ test('one state can be shown without a full run', async ({ panelFor }) => {
 
 test('explains when there is nothing to test', async ({ panelFor }) => {
   const { app, panel } = await panelFor('/static');
+  await panel.getByRole('checkbox', { name: 'Language' }).uncheck();
   await panel.getByRole('button', { name: 'Break this page' }).click();
   await app.bringToFront();
   await expect(panel.getByRole('heading', { name: 'Nothing to test here' })).toBeVisible({ timeout: 30_000 });
@@ -110,7 +113,7 @@ test('tests calls one by one and never leaves fake data behind', async ({ panelF
   await expect(app.getByText('Mina Park')).toBeVisible();
   const saved = () => app.evaluate(() => localStorage.getItem('orders'));
   const before = await saved();
-  await runAll(app, panel);
+  await runAll(app, panel, 'Language');
   await expect(panel.getByRole('heading', { name: 'Error: raw error details shown' })).toBeVisible();
   // The saved copy hides the second failure, so it is flagged rather than passed.
   await expect(panel.getByRole('heading', { name: 'Error: failure not mentioned' })).toBeVisible();
@@ -129,7 +132,7 @@ test('tests calls one by one and never leaves fake data behind', async ({ panelF
 
 test('accepts a redirect to sign in, then returns to the page', async ({ panelFor }) => {
   const { app, panel } = await panelFor('/session');
-  await runAll(app, panel);
+  await runAll(app, panel, 'Language');
   await expect(panel.getByText('The page sent the user to /signin.')).toBeVisible();
   // The check after the redirect must run on the original page again.
   await expect(panel.getByRole('heading', { name: 'No permission' })).toBeVisible();
@@ -140,7 +143,7 @@ test('accepts a redirect to sign in, then returns to the page', async ({ panelFo
 
 test('reports a page that reloads forever', async ({ panelFor }) => {
   const { app, panel } = await panelFor('/loop');
-  await runAll(app, panel);
+  await runAll(app, panel, 'Language');
   await expect(panel.getByRole('heading', { name: 'Logged out: page keeps reloading' })).toBeVisible();
   // The next check must still work, on the original address.
   await expect(panel.locator('li', { hasText: 'No permission' })).toHaveAttribute('data-status', 'passed');
@@ -172,8 +175,30 @@ test('never changes the real IndexedDB', async ({ panelFor }) => {
   await panel.getByRole('button', { name: 'Reset' }).click();
   await expect(app.getByText('Mina Park')).toBeVisible();
 
-  await runAll(app, panel);
+  await runAll(app, panel, 'Language');
   await expect(app.getByText('Database user: Asha')).toBeVisible();
   expect(await open('readonly')).toBe(before);
   await expect.poll(() => app.evaluate(async () => (await indexedDB.databases()).map((d) => d.name))).toEqual(['shop']);
+});
+
+test('finds the planted language bugs', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/lang');
+  await runAll(app, panel, 'Data');
+  await expect(panel.getByRole('heading', { name: 'Longer translation: text overflows' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Right to left: some content did not flip' })).toBeVisible();
+  await expect(panel.getByText('such as "Need help?"')).toBeVisible();
+  await panel.bringToFront();
+  await panel.screenshot({ path: 'test-results/panel-language.png', fullPage: true });
+});
+
+test('reports nothing on the fixed language page, and replays', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/lang-fixed');
+  await runAll(app, panel);
+  // No API calls here, which must not stop the language checks.
+  await expect(panel.getByText('Data checks were skipped.')).toBeVisible();
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText('0 problems in 3 checks');
+  await expect(app.locator('html')).not.toHaveAttribute('dir', 'rtl');
+  await panel.bringToFront();
+  await panel.getByRole('button', { name: 'Replay Right to left' }).click();
+  await expect(app.locator('html')).toHaveAttribute('dir', 'rtl');
 });

@@ -131,10 +131,27 @@ function DatabaseOrders() {
   return <><p>Database user: {view.user}</p>{view.orders.length ? <Rows orders={view.orders} /> : <p>No orders yet. New orders will appear here.</p>}</>;
 }
 
+const WORDS = {
+  en: { title: 'Settings', save: 'Save changes', intro: 'Choose how we contact you.', help: 'Need help?' },
+  de: { title: 'Einstellungen', save: 'Änderungen speichern', intro: 'Wählen Sie, wie wir Sie kontaktieren.', help: 'Brauchen Sie Hilfe?' },
+};
+function Settings({ broken }: { broken?: boolean }) {
+  const t = navigator.language.startsWith('de') ? WORDS.de : WORDS.en;
+  return (
+    <div className={broken ? 'lang-broken' : 'lang-fixed'}>
+      <div className="toolbar"><strong>{t.title}</strong><button>{t.save}</button></div>
+      <p>{t.intro}</p>
+      {/* Bug: this text never went into the translations. */}
+      <p>{broken ? 'Need help?' : t.help}</p>
+    </div>
+  );
+}
+
 // A write on page load, to prove that BreakMyUI blocks it during a run.
-if (location.pathname !== '/static') void fetch('/api/visits', { method: 'POST' });
+if (!['/static', '/lang', '/lang-fixed'].includes(location.pathname)) void fetch('/api/visits', { method: 'POST' });
 
 const pages: Record<string, React.ReactNode> = { '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
   '/session': <Session onExpired={() => { location.href = '/signin'; }} />, '/signin': <h1>Please sign in</h1>,
-  '/loop': <Session onExpired={() => { location.href = '/loop?again'; }} />, '/db': <DatabaseOrders />, '/static': <h1>No API calls here</h1> };
+  '/loop': <Session onExpired={() => { location.href = '/loop?again'; }} />, '/db': <DatabaseOrders />,
+  '/lang': <Settings broken />, '/lang-fixed': <Settings />, '/static': <h1>No API calls here</h1> };
 createRoot(document.getElementById('root')!).render(pages[location.pathname] ?? <BrokenOrders />);

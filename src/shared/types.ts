@@ -1,12 +1,18 @@
-export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden';
+export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden' | 'translated' | 'rtl' | 'language';
 
-export const STATES: { id: StateId; name: string; change: string }[] = [
-  { id: 'empty', name: 'Empty', change: 'Every list in the response was empty' },
-  { id: 'error', name: 'Error', change: 'The call returned a 500 error' },
-  { id: 'slow', name: 'Slow', change: 'The response was held back for 5 seconds' },
-  { id: 'long', name: 'Long text', change: 'Displayed names and labels were about 80 characters long' },
-  { id: 'loggedout', name: 'Logged out', change: 'Every call returned 401, as if the session had expired' },
-  { id: 'forbidden', name: 'No permission', change: 'The call returned 403, as if the user lacked access' },
+export type ModeId = 'data' | 'language';
+export const MODES: { id: ModeId; name: string }[] = [{ id: 'data', name: 'Data' }, { id: 'language', name: 'Language' }];
+
+export const STATES: { id: StateId; mode: ModeId; name: string; change: string }[] = [
+  { id: 'empty', mode: 'data', name: 'Empty', change: 'Every list in the response was empty' },
+  { id: 'error', mode: 'data', name: 'Error', change: 'The call returned a 500 error' },
+  { id: 'slow', mode: 'data', name: 'Slow', change: 'The response was held back for 5 seconds' },
+  { id: 'long', mode: 'data', name: 'Long text', change: 'Displayed names and labels were about 80 characters long' },
+  { id: 'loggedout', mode: 'data', name: 'Logged out', change: 'Every call returned 401, as if the session had expired' },
+  { id: 'forbidden', mode: 'data', name: 'No permission', change: 'The call returned 403, as if the user lacked access' },
+  { id: 'translated', mode: 'language', name: 'Longer translation', change: 'Interface text was made 30% to 80% longer, as many translations are' },
+  { id: 'rtl', mode: 'language', name: 'Right to left', change: 'The page was set to right to left, as for Arabic or Hebrew' },
+  { id: 'language', mode: 'language', name: 'Other language', change: 'The browser asked for the page in another language' },
 ];
 
 /** States that work by making calls fail. */
@@ -51,9 +57,21 @@ export interface Overflow {
   element: string;
 }
 
+/** What happened when the page was set to right to left. */
+export interface Flip {
+  /** The page was right to left to begin with. */
+  already: boolean;
+  /** Parts that kept their left-to-right position inside their container. */
+  stayed: string[];
+  offscreen: string[];
+}
+
 export interface Snapshot {
   path: string;
   lines: string[];
+  /** Lines that are the page's own text rather than API data. */
+  uiLines: string[];
+  flip: Flip | null;
   indicators: number;
   alertVisible: boolean;
   scrollsSideways: boolean;
@@ -106,7 +124,7 @@ export interface Run {
 }
 
 export type Message =
-  | { type: 'run'; tabId: number; targets?: string[] }
+  | { type: 'run'; tabId: number; modes: ModeId[]; targets?: string[] }
   | { type: 'stop'; tabId: number }
   | { type: 'apply'; tabId: number; state: StateId; targets: string[]; longKeys: string[]; baseIndicators: number }
   | { type: 'reset'; tabId: number }

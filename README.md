@@ -1,6 +1,6 @@
 # BreakMyUI
 
-A Chrome extension that shows how a page breaks when its data is empty, failing, slow or very long, or when the user is logged out or lacks permission.
+A Chrome extension that shows how a page breaks when its data is empty, failing, slow or very long, when the user is logged out or lacks permission, or when its language changes.
 
 ## Try it
 
@@ -18,12 +18,22 @@ npm run demo
 
 http://localhost:4173/fixed is the same page with the bugs fixed. It should report 0 problems.
 
+## What it checks
+
+| Mode | Checks |
+| --- | --- |
+| Data | Empty, Error, Slow, Long text, Logged out, No permission |
+| Language | Longer translation, Right to left, Other language |
+
+Language checks work on any page, even one with no API calls. Names and other API data are left as they are.
+
 ## How it works
 
 | Part | Job |
 | --- | --- |
 | `src/page/main.ts` | Runs before the app. Wraps `fetch` and `XMLHttpRequest`, changes GET responses, watches the page |
 | `src/page/databases.ts` | Gives the app temporary copies of its IndexedDB databases during a test |
+| `src/page/language.ts` | Lengthens the page's text, flips it to right to left, asks for another language |
 | `src/background.ts` | Loads the normal page, then each state in turn, and takes screenshots |
 | `src/shared/evaluate.ts` | The rules that decide what counts as a problem |
 | `src/shared/mutate.ts` | Makes the empty and long-text responses |
@@ -46,6 +56,8 @@ Reports are kept until the tab or browser closes. Nothing is sent anywhere.
 - Web workers and service workers still use the real IndexedDB. The Cache API is not covered.
 - Logged out and No permission test only what the page shows, not whether the backend enforces access.
 - Requests made inside web workers or iframes are not seen.
+- Other language works only if the app follows the browser's language. Apps that read it from the URL or an account are skipped.
+- Longer translation does not change placeholders, or text drawn in images or SVG.
 - "Check this" means the rules were unsure. Expect some false alarms on real apps.
 
 ## Tests

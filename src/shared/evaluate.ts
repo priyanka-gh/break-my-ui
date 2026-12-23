@@ -1,4 +1,4 @@
-import { FAILURES, type Problem, type Snapshot, type StateId, type StateResult } from './types.ts';
+import { FAILURES, stateInfo, type Problem, type Snapshot, type StateId, type StateResult } from './types.ts';
 
 export type Verdict = Pick<StateResult, 'state' | 'status' | 'problems' | 'errors' | 'note'>;
 
@@ -57,6 +57,10 @@ export function evaluate(state: StateId, base: Snapshot, now: Snapshot): Verdict
     problems.push(check('Page moved elsewhere', `The page went to ${now.path}.`, 'Stay on the page, unless this redirect is intended.'));
     return done();
   }
+  if (stateInfo(state).mode === 'language') {
+    const { skip, note } = judgeLanguage(state, base, now, problems);
+    return skip ? { state, status: 'skipped', problems, errors: [], note } : done(note);
+  }
   if (!now.hits) return { state, status: 'skipped', problems, errors: [], note: 'The page did not make the call this time.' };
 
   if (base.lines.length && !now.lines.length && state !== 'slow') {
@@ -99,12 +103,47 @@ export function evaluate(state: StateId, base: Snapshot, now: Snapshot): Verdict
     return done('An error message appeared.');
   }
 
+  judgeOverflow(base, now, problems);
+  return done('Long text stayed inside its container.');
+}
+
+function judgeOverflow(base: Snapshot, now: Snapshot, problems: Problem[]) {
   const spills = now.overflow.filter((o) => o.kind === 'overflow');
   const cuts = now.overflow.filter((o) => o.kind === 'cut');
   if (spills.length) problems.push(problem('Text overflows', `Content runs outside ${spills[0]!.element}.`, 'Wrap or shorten long text so it stays inside its container.'));
   else if (now.scrollsSideways && !base.scrollsSideways) problems.push(problem('Page scrolls sideways', 'Long text made the page wider than the window.', 'Keep long text within the page width.'));
   if (cuts.length) problems.push(check('Text is cut off', `Text is clipped by ${cuts[0]!.element} with no ellipsis.`, 'Wrap the text, or show an ellipsis.'));
-  return done('Long text stayed inside its container.');
+}
+
+function judgeLanguage(state: StateId, base: Snapshot, now: Snapshot, problems: Problem[]): { skip?: boolean; note: string } {
+  if (state === 'translated') {
+    judgeOverflow(base, now, problems);
+    return { note: 'Longer text still fitted.' };
+  }
+
+  if (state === 'rtl') {
+    const flip = now.flip;
+    if (!flip) return { skip: true, note: 'The page had no text to compare.' };
+    if (flip.already) return { skip: true, note: 'This page is already right to left.' };
+    if (flip.offscreen.length) problems.push(problem('Content leaves the screen', `${flip.offscreen[0]} moved out of view.`, 'Use logical CSS such as inset-inline-start instead of left and right.'));
+    judgeOverflow(base, now, problems);
+    if (flip.stayed.length) {
+      const more = flip.stayed.length > 3 ? ` and ${flip.stayed.length - 3} more` : '';
+      problems.push(check('Some content did not flip', `These kept their left-to-right position: ${flip.stayed.slice(0, 3).join(', ')}${more}.`, 'Use logical CSS such as margin-inline-start and text-align: start.'));
+    }
+    return { note: 'The layout flipped.' };
+  }
+
+  const after = new Set(now.uiLines.map(normal));
+  const same = base.uiLines.filter((line) => after.has(normal(line)));
+  if (!base.uiLines.length || same.length > base.uiLines.length * 0.7) {
+    return { skip: true, note: 'The page did not change language, so there was nothing to compare.' };
+  }
+  if (same.length) {
+    const some = same.slice(0, 3).map((line) => `"${line.slice(0, 60)}"`).join(', ');
+    problems.push(check('Some text was not translated', `${same.length} of ${base.uiLines.length} lines stayed the same, such as ${some}.`, 'Move this text into the translation files, unless it is a name.'));
+  }
+  return { note: 'All interface text changed language.' };
 }
 
 /** For pages that reload or redirect so often that they can never be read. */
