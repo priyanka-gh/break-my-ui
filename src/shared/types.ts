@@ -1,7 +1,7 @@
-export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden' | 'translated' | 'rtl' | 'language';
+export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden' | 'translated' | 'rtl' | 'language' | 'emptyform' | 'odd' | 'double';
 
-export type ModeId = 'data' | 'language';
-export const MODES: { id: ModeId; name: string }[] = [{ id: 'data', name: 'Data' }, { id: 'language', name: 'Language' }];
+export type ModeId = 'data' | 'language' | 'input';
+export const MODES: { id: ModeId; name: string }[] = [{ id: 'data', name: 'Data' }, { id: 'language', name: 'Language' }, { id: 'input', name: 'Input' }];
 
 export const STATES: { id: StateId; mode: ModeId; name: string; change: string }[] = [
   { id: 'empty', mode: 'data', name: 'Empty', change: 'Every list in the response was empty' },
@@ -13,6 +13,9 @@ export const STATES: { id: StateId; mode: ModeId; name: string; change: string }
   { id: 'translated', mode: 'language', name: 'Longer translation', change: 'Interface text was made 30% to 80% longer, as many translations are' },
   { id: 'rtl', mode: 'language', name: 'Right to left', change: 'The page was set to right to left, as for Arabic or Hebrew' },
   { id: 'language', mode: 'language', name: 'Other language', change: 'The browser asked for the page in another language' },
+  { id: 'emptyform', mode: 'input', name: 'Empty form', change: 'Each form was submitted with nothing filled in' },
+  { id: 'odd', mode: 'input', name: 'Unusual text', change: 'Forms were filled with emoji, Arabic, HTML, very long words and extreme dates and numbers' },
+  { id: 'double', mode: 'input', name: 'Double submit', change: 'Each form was filled in normally and its button was clicked twice' },
 ];
 
 /** States that work by making calls fail. */
@@ -66,12 +69,28 @@ export interface Flip {
   offscreen: string[];
 }
 
+/** What one form did when it was submitted. */
+export interface FormResult {
+  form: string;
+  sent: boolean;
+  /** Sent by loading a new page rather than by a script. */
+  native: boolean;
+  /** Calls made more than once. */
+  repeated: string[];
+  /** Something on the page changed to tell the user what happened. */
+  explained: boolean;
+}
+
 export interface Snapshot {
   path: string;
   lines: string[];
   /** Lines that are the page's own text rather than API data. */
   uiLines: string[];
   flip: Flip | null;
+  /** Forms that can be tested. */
+  forms: number;
+  formResults: FormResult[];
+  typedHtmlRan: boolean;
   indicators: number;
   alertVisible: boolean;
   scrollsSideways: boolean;

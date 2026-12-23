@@ -8,7 +8,7 @@ import type { Run, Snapshot } from '../src/shared/types.ts';
 
 const key = 'http://localhost/api/orders';
 const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
-  path: '/orders', lines: ['Orders', '5 orders', 'Asha Rao'], uiLines: ['Orders', 'Add order', 'Sign out'], flip: null, indicators: 0, alertVisible: false, scrollsSideways: false,
+  path: '/orders', lines: ['Orders', '5 orders', 'Asha Rao'], uiLines: ['Orders', 'Add order', 'Sign out'], flip: null, forms: 0, formResults: [], typedHtmlRan: false, indicators: 0, alertVisible: false, scrollsSideways: false,
   overflow: [], errors: [], calls: [{ key, method: 'GET', status: 200, hasItems: true, shape: {} }], longKeys: ['customer'], blocked: [], hits: 1, ...over,
 });
 
@@ -106,4 +106,15 @@ test('untranslated text is found only when the page changed language', () => {
   assert.equal(evaluate('language', snap(), snap()).status, 'skipped');
   assert.equal(evaluate('language', snap(), snap({ uiLines: ['Bestellungen', 'Neu', 'Sign out'] })).status, 'check');
   assert.equal(evaluate('language', snap(), snap({ uiLines: ['Bestellungen', 'Neu', 'Abmelden'] })).status, 'passed');
+});
+
+test('form results are judged by what was sent and explained', () => {
+  const form = { form: '<form>', sent: false, native: false, repeated: [], explained: false };
+  const run = (state: 'emptyform' | 'double', over: object) => evaluate(state, snap(), snap({ formResults: [{ ...form, ...over }] }));
+  assert.equal(run('emptyform', {}).status, 'problem');
+  assert.equal(run('emptyform', { explained: true }).status, 'passed');
+  assert.equal(run('emptyform', { sent: true }).status, 'check');
+  assert.equal(run('double', { sent: true, repeated: ['POST http://localhost/api'] }).status, 'problem');
+  assert.equal(run('double', { sent: true }).status, 'passed');
+  assert.equal(run('double', {}).status, 'skipped');
 });

@@ -147,11 +147,44 @@ function Settings({ broken }: { broken?: boolean }) {
   );
 }
 
+/** The broken one never checks its fields, sends twice and renders typed HTML. */
+function MessageForm({ broken }: { broken?: boolean }) {
+  const [text, setText] = useState('');
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (!broken && !text.trim()) return setProblem('Please write a message first.');
+    setProblem('');
+    setBusy(true);
+    const r = await fetch('/api/messages', { method: 'POST', body: JSON.stringify({ text }) });
+    setBusy(false);
+    if (!r.ok) setProblem('Your message could not be sent.');
+  };
+  return (
+    <form className="message" onSubmit={submit}>
+      <h1>Contact us</h1>
+      <label>Message <textarea value={text} onChange={(e) => setText(e.target.value)} /></label>
+      <button disabled={!broken && busy}>Send</button>
+      {problem && <p role="alert">{problem}</p>}
+      {broken ? <p dangerouslySetInnerHTML={{ __html: text }} /> : <p className="preview">{text}</p>}
+    </form>
+  );
+}
+/** Sends by loading a new page, and hides the event from anything listening above it. */
+const ClassicForm = () => (
+  <form method="post" action="/api/messages" ref={(f) => { f?.addEventListener('submit', (e) => e.stopPropagation()); }}>
+    <h1>Classic form</h1><label>Name <input name="name" /></label><button>Send</button>
+  </form>
+);
+
 // A write on page load, to prove that BreakMyUI blocks it during a run.
-if (!['/static', '/lang', '/lang-fixed'].includes(location.pathname)) void fetch('/api/visits', { method: 'POST' });
+if (!['/static', '/lang', '/lang-fixed', '/form', '/form-fixed', '/form-classic'].includes(location.pathname)) void fetch('/api/visits', { method: 'POST' });
 
 const pages: Record<string, React.ReactNode> = { '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
   '/session': <Session onExpired={() => { location.href = '/signin'; }} />, '/signin': <h1>Please sign in</h1>,
   '/loop': <Session onExpired={() => { location.href = '/loop?again'; }} />, '/db': <DatabaseOrders />,
-  '/lang': <Settings broken />, '/lang-fixed': <Settings />, '/static': <h1>No API calls here</h1> };
+  '/lang': <Settings broken />, '/lang-fixed': <Settings />,
+  '/form': <MessageForm broken />, '/form-fixed': <MessageForm />, '/form-classic': <ClassicForm />, '/static': <h1>No API calls here</h1> };
 createRoot(document.getElementById('root')!).render(pages[location.pathname] ?? <BrokenOrders />);

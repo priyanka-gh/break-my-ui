@@ -52,6 +52,14 @@ export function evaluate(state: StateId, base: Snapshot, now: Snapshot): Verdict
     return { state, status, problems, errors, note };
   };
 
+  if (stateInfo(state).mode === 'input') {
+    if (base.lines.length && !now.lines.length) {
+      problems.push(problem('Page goes blank', 'Everything on the page disappeared after the form was used.', 'Keep the page visible whatever is typed.'));
+      return done();
+    }
+    const { skip, note } = judgeInput(state, now, problems);
+    return skip ? { state, status: 'skipped', problems, errors: [], note } : done(note);
+  }
   if (now.path !== base.path) {
     if (state === 'loggedout') return done(`The page sent the user to ${now.path}.`);
     problems.push(check('Page moved elsewhere', `The page went to ${now.path}.`, 'Stay on the page, unless this redirect is intended.'));
@@ -144,6 +152,32 @@ function judgeLanguage(state: StateId, base: Snapshot, now: Snapshot, problems: 
     problems.push(check('Some text was not translated', `${same.length} of ${base.uiLines.length} lines stayed the same, such as ${some}.`, 'Move this text into the translation files, unless it is a name.'));
   }
   return { note: 'All interface text changed language.' };
+}
+
+function judgeInput(state: StateId, now: Snapshot, problems: Problem[]): { skip?: boolean; note: string } {
+  const forms = now.formResults;
+  if (!forms.length) return { skip: true, note: 'The form was gone before it could be used.' };
+
+  if (state === 'emptyform') {
+    const sent = forms.find((f) => f.sent);
+    const silent = forms.find((f) => !f.sent && !f.explained);
+    if (sent) problems.push(check('Empty form was sent', `${sent.form} tried to send with nothing filled in.`, 'Check required fields first, unless every field is optional.'));
+    if (silent) problems.push(problem('Nothing explains the problem', `${silent.form} did not send, and did not say why.`, 'Show which fields need attention.'));
+    return { note: 'The form asked for the missing details.' };
+  }
+
+  if (state === 'odd') {
+    if (now.typedHtmlRan) problems.push(problem('Typed HTML becomes part of the page', 'HTML typed into a field was turned into real page content. Attackers can use this to run scripts.', 'Show typed text as plain text, or sanitise it first.'));
+    const spill = now.overflow[0];
+    if (spill) problems.push(problem('Typed text breaks the layout', `Text runs outside ${spill.element}.`, 'Wrap or shorten long text.'));
+    return { note: 'The page coped with unusual text.' };
+  }
+
+  const twice = forms.find((f) => f.repeated.length);
+  if (twice) problems.push(problem('Sent twice', `${twice.form} sent ${twice.repeated[0]!.replace(/https?:\/\/[^/]+/, '')} twice.`, 'Disable the button or ignore clicks while the first request is running.'));
+  else if (forms.every((f) => !f.sent)) return { skip: true, note: 'The form did not send anything with the test details, so this could not be checked.' };
+  else if (forms.every((f) => !f.sent || f.native)) return { skip: true, note: 'This form sends by loading a new page, which is not checked.' };
+  return { note: 'The second click was ignored.' };
 }
 
 /** For pages that reload or redirect so often that they can never be read. */

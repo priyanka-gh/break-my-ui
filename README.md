@@ -1,6 +1,6 @@
 # BreakMyUI
 
-A Chrome extension that shows how a page breaks when its data is empty, failing, slow or very long, when the user is logged out or lacks permission, or when its language changes.
+A Chrome extension that shows how a page breaks when its data is empty, failing, slow or very long, when the user is logged out or lacks permission, when its language changes, or when its forms are used in unexpected ways.
 
 ## Try it
 
@@ -24,8 +24,11 @@ http://localhost:4173/fixed is the same page with the bugs fixed. It should repo
 | --- | --- |
 | Data | Empty, Error, Slow, Long text, Logged out, No permission |
 | Language | Longer translation, Right to left, Other language |
+| Input (off by default) | Empty form, Unusual text, Double submit |
 
 Language checks work on any page, even one with no API calls. Names and other API data are left as they are.
+
+Input fills in up to 3 visible forms and presses their submit buttons. From the first keystroke, everything that would send data is blocked: `fetch`, `XMLHttpRequest`, `sendBeacon`, WebSocket messages and ordinary form submissions, including calls you have allowed for the other modes. GET requests still go out.
 
 ## How it works
 
@@ -34,12 +37,13 @@ Language checks work on any page, even one with no API calls. Names and other AP
 | `src/page/main.ts` | Runs before the app. Wraps `fetch` and `XMLHttpRequest`, changes GET responses, watches the page |
 | `src/page/databases.ts` | Gives the app temporary copies of its IndexedDB databases during a test |
 | `src/page/language.ts` | Lengthens the page's text, flips it to right to left, asks for another language |
+| `src/page/forms.ts` | Fills in and submits forms |
 | `src/background.ts` | Loads the normal page, then each state in turn, and takes screenshots |
 | `src/shared/evaluate.ts` | The rules that decide what counts as a problem |
 | `src/shared/mutate.ts` | Makes the empty and long-text responses |
 | `src/panel/` | The side panel |
 
-Writes (POST, PUT, PATCH, DELETE) made with `fetch`, `XMLHttpRequest` or `sendBeacon` are blocked while test data is on. Ordinary HTML form submissions and WebSockets are not.
+Writes (POST, PUT, PATCH, DELETE) made with `fetch`, `XMLHttpRequest` or `sendBeacon` are blocked while test data is on. In Data and Language modes, ordinary HTML form submissions and WebSockets are not.
 
 When a page makes several calls, Empty, Error, Slow and No permission are tested one call at a time (up to 5), so one failure cannot hide another.
 
@@ -57,6 +61,8 @@ Reports are kept until the tab or browser closes. Nothing is sent anywhere.
 - Logged out and No permission test only what the page shows, not whether the backend enforces access.
 - Requests made inside web workers or iframes are not seen.
 - Other language works only if the app follows the browser's language. Apps that read it from the URL or an account are skipped.
+- Input tests only forms that are visible when the page loads, not ones in a dialog. Forms inside web components or iframes are not found.
+- Requests sent by web workers or service workers are not blocked.
 - Longer translation does not change placeholders, or text drawn in images or SVG.
 - "Check this" means the rules were unsure. Expect some false alarms on real apps.
 

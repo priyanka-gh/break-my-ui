@@ -202,3 +202,39 @@ test('reports nothing on the fixed language page, and replays', async ({ panelFo
   await panel.getByRole('button', { name: 'Replay Right to left' }).click();
   await expect(app.locator('html')).toHaveAttribute('dir', 'rtl');
 });
+
+/** Runs only Input mode, and fails if anything at all is sent. */
+const runInput = async (app: Page, panel: Page) => {
+  const writes: string[] = [];
+  app.on('request', (r) => { if (r.method() !== 'GET') writes.push(r.url()); });
+  await panel.getByRole('checkbox', { name: 'Data' }).uncheck();
+  await panel.getByRole('checkbox', { name: 'Input' }).check();
+  await runAll(app, panel, 'Language');
+  expect(writes).toEqual([]);
+};
+
+test('finds the planted form bugs and sends nothing', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/form');
+  // Even a call the developer allowed must not get out.
+  await panel.evaluate((origin) => chrome.storage.local.set({ [`allow:${origin}`]: [`POST ${origin}/api/messages`] }), site);
+  await runInput(app, panel);
+  for (const title of ['Empty form: empty form was sent', 'Unusual text: typed html becomes part of the page', 'Double submit: sent twice']) {
+    await expect(panel.getByRole('heading', { name: title })).toBeVisible();
+  }
+  await expect(app.getByLabel('Message')).toHaveValue('');
+  await panel.bringToFront();
+  await panel.screenshot({ path: 'test-results/panel-input.png', fullPage: true });
+});
+
+test('reports nothing on the fixed form', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/form-fixed');
+  await runInput(app, panel);
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText('0 problems in 3 checks');
+});
+
+test('a classic form never leaves the page', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/form-classic');
+  await runInput(app, panel);
+  await expect(app).toHaveURL(`${site}/form-classic`);
+  await expect(panel.getByText('This form sends by loading a new page')).toBeVisible();
+});

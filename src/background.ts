@@ -186,7 +186,7 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
       const reason = base.calls.length
         ? 'The API calls on this page are already failing. Get the normal page working, then try again.'
         : 'This page made no JSON GET calls from the browser. Data loaded on the server or through GraphQL is not supported yet.';
-      if (!modes.includes('language')) {
+      if (modes.length === 1) {
         run.status = 'nocalls';
         run.message = reason;
         return;
@@ -200,7 +200,8 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
     const plan: { state: StateId; name: string; targets: string[] }[] = [];
     for (const { id: state, name, mode } of STATES) {
       if (!modes.includes(mode)) continue;
-      if (mode === 'language') {
+      if (mode === 'input' && !base.forms) continue;
+      if (mode !== 'data') {
         plan.push({ state, name, targets: [] });
         continue;
       }
@@ -211,6 +212,7 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
     }
     run.total = plan.length;
     if (tooLarge.length) notes.push(`These databases were too large to copy, so the app started with them empty: ${tooLarge.join(', ')}.`);
+    if (modes.includes('input') && !base.forms) notes.push('Input checks were skipped, because no form was visible when the page loaded.');
     if (modes.includes('data') && run.targets.length > MAX_CALLS) notes.push( `This page makes ${run.targets.length} calls. Only the first ${MAX_CALLS} were tested one by one; pick a call above to test another.`);
     run.message = notes.join(' ');
 
@@ -239,6 +241,7 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
       }
       const result: StateResult = { id, targets, ...evaluate(state, base, snap), screenshot: await screenshot(tabId) };
       run.results.push(result);
+      // What a form tried to send is a finding, not a call to consider allowing.
       run.blocked = [...new Set([...run.blocked, ...snap.blocked])];
       await save();
     }

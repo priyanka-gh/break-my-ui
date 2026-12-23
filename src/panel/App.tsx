@@ -12,7 +12,7 @@ const named = (run: Run, r: StateResult) => (run.targets.length > 1 && r.targets
 export function App() {
   const { tabId, page, run, refresh } = useTab();
   const [failure, setFailure] = useState('');
-  const [modes, setModes] = useState<ModeId[]>(MODES.map((m) => m.id));
+  const [modes, setModes] = useState<ModeId[]>(['data', 'language']);
   const [open, setOpen] = useState<string | null>(null);
 
   const attempt = async (task: () => Promise<unknown>) => {
@@ -125,7 +125,7 @@ function Start({ page, canTry, modes, onModes, onRun, onTry }: {
   const [target, setTarget] = useState('');
   const calls = page.snap.calls;
   const chosen = calls.some((c) => c.key === target) ? target : '';
-  const states = STATES.filter((s) => modes.includes(s.mode) && (s.mode !== 'data' || calls.length > 0));
+  const states = STATES.filter((s) => modes.includes(s.mode) && (s.mode !== 'data' || calls.length > 0) && (s.mode !== 'input' || page.snap.forms > 0));
   return (
     <section>
       <button className="primary" disabled={!modes.length} onClick={() => onRun(chosen ? [chosen] : undefined)}>Break this page</button>
@@ -137,6 +137,7 @@ function Start({ page, canTry, modes, onModes, onRun, onTry }: {
           </label>
         ))}
       </div>
+      {modes.includes('input') && <p>Input fills in forms and presses their buttons. Everything they try to send is blocked.</p>}
       {calls.length > 0 && modes.includes('data') && (
         <label className="field">
           <span>API calls to change</span>
@@ -151,7 +152,7 @@ function Start({ page, canTry, modes, onModes, onRun, onTry }: {
           <span>Or look at one state</span>
           <div className="chips">
             {states.map((s) => (
-              <button key={s.id} className="small" onClick={() => onTry(s.id, s.mode === 'language' ? [] : chosen ? [chosen] : calls.map((c) => c.key))}>{s.name}</button>
+              <button key={s.id} className="small" onClick={() => onTry(s.id, s.mode !== 'data' ? [] : chosen ? [chosen] : calls.map((c) => c.key))}>{s.name}</button>
             ))}
           </div>
         </div>
@@ -188,7 +189,7 @@ function Report({ run, onOpen, onReplay }: { run: Run; onOpen: (id: string) => v
         {results.map((r) => (
           <li key={r.id} data-status={r.status}>
             <p className="status">{STATUS_WORD[r.status]}</p>
-            <h3>{stateInfo(r.state).name}{r.problems[0] ? `: ${r.problems[0].title.toLowerCase()}` : ''}</h3>
+            <h3>{stateInfo(r.state).name}{r.problems[0] ? `: ${r.problems[0].title[0]!.toLowerCase() + r.problems[0].title.slice(1)}` : ''}</h3>
             {named(run, r) && <p>{named(run, r)}</p>}
             <p>{r.problems[0]?.detail ?? r.note}</p>
             {r.status !== 'skipped' && (

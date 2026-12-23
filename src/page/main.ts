@@ -1,8 +1,9 @@
 import { emptyLists, hasItems, lengthen, LONG_WORD, shapeOf, visibleTextKeys } from '../shared/mutate.ts';
 import { isLoadingLine } from '../shared/evaluate.ts';
 import { askForOtherLanguage, findOverflow, flipPage, lengthenPage, pageText } from './language.ts';
+import { findForms, typedHtmlRan, useForms } from './forms.ts';
 import { copyDatabases, dropCopies, useCopies } from './databases.ts';
-import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Flip, type Overflow, type PageConfig, type Snapshot } from '../shared/types.ts';
+import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Flip, type FormResult, type Overflow, type PageConfig, type Snapshot, type StateId } from '../shared/types.ts';
 
 declare global {
   interface Window {
@@ -12,6 +13,8 @@ declare global {
 
 const SLOW_MS = 5000;
 const SLOW_LOOK_MS = 1500;
+/** A form's request stays unanswered while the form is being judged. */
+const HOLD_MS = 10_000;
 const DEV_TOOLING = /\/(@vite|@react-refresh|@id|@fs|_next|__[^/]*|sockjs-node)(\/|$)|hot-update\.json$/;
 
 function install() {
@@ -52,8 +55,16 @@ function install() {
     return { key: url.origin + url.pathname, ignore: !/^https?:$/.test(url.protocol) || DEV_TOOLING.test(url.pathname) };
   };
   const isWrite = (method: string) => !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  // From the moment a form is touched, nothing may be sent, not even allowed calls.
+  let usingForms = false;
+  const sent: { key: string; native: boolean }[] = [];
   const mustBlock = (method: string, key: string) => {
-    if (!config || !isWrite(method) || config.allowWrites.includes(`${method} ${key}`)) return false;
+    if (!config || !isWrite(method)) return false;
+    if (usingForms) {
+      sent.push({ key: `${method} ${key}`, native: false });
+      return true;
+    }
+    if (config.allowWrites.includes(`${method} ${key}`)) return false;
     blocked.add(`${method} ${key}`);
     return true;
   };
@@ -98,7 +109,10 @@ function install() {
       new Response(body, { status, statusText, headers: { 'content-type': 'application/json' } });
     start();
     try {
-      if (mustBlock(method, key)) return fake(403, 'Forbidden', BLOCKED);
+      if (mustBlock(method, key)) {
+        if (usingForms) await wait(HOLD_MS);
+        return fake(403, 'Forbidden', BLOCKED);
+      }
       const state = stateFor(method, key);
       if (state && failure) return fake(failure.status, failure.text, FAILED);
       if (state === 'slow') {
@@ -174,7 +188,10 @@ function install() {
     seen.add(key);
     const later = (run: () => void) => (info.async ? void setTimeout(run) : run());
 
-    if (mustBlock(method, key)) return later(() => fakeXhr(this, 403, 'Forbidden', BLOCKED));
+    if (mustBlock(method, key)) {
+      const answer = () => fakeXhr(this, 403, 'Forbidden', BLOCKED);
+      return usingForms && info.async ? void setTimeout(answer, HOLD_MS) : later(answer);
+    }
     const state = stateFor(method, key);
     start();
     if (state && failure) return later(() => { fakeXhr(this, failure.status, failure.text, FAILED); finish(); });
@@ -237,6 +254,45 @@ function install() {
     }
     return realBeacon.call(navigator, url, data);
   };
+
+  const alerts: string[] = [];
+  /** Closes the ways out that are not fetch, XHR or sendBeacon. */
+  function lockPage() {
+    usingForms = true;
+    const native = (form: HTMLFormElement, submitter?: HTMLElement | null) => {
+      const method = (submitter?.getAttribute('formmethod') ?? form.getAttribute('method') ?? 'get').toUpperCase();
+      const url = new URL(submitter?.getAttribute('formaction') ?? form.getAttribute('action') ?? '', document.baseURI);
+      sent.push({ key: `${method} ${url.origin}${url.pathname}`, native: true });
+    };
+    // On window and last in line, so the app's own handlers have already run.
+    window.addEventListener('submit', (e) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      native(e.target as HTMLFormElement, e.submitter);
+    });
+    // Reached even when the app stops the event from travelling up.
+    window.addEventListener('submit', (e) => {
+      const stop = e.stopPropagation.bind(e);
+      const stopNow = e.stopImmediatePropagation.bind(e);
+      const prevent = e.preventDefault.bind(e);
+      let handled = false;
+      e.preventDefault = () => { handled = true; prevent(); };
+      const cancel = () => {
+        if (e.defaultPrevented) return;
+        prevent();
+        // The app may still cancel it itself a line later, which means a script handles it.
+        setTimeout(() => { if (!handled) native(e.target as HTMLFormElement, e.submitter); });
+      };
+      e.stopPropagation = () => { stop(); cancel(); };
+      e.stopImmediatePropagation = () => { stopNow(); cancel(); };
+    }, true);
+    HTMLFormElement.prototype.submit = function () { native(this); };
+    WebSocket.prototype.send = function () { sent.push({ key: `MESSAGE ${this.url}`, native: false }); };
+    window.open = () => null;
+    window.alert = (message?: unknown) => { alerts.push(String(message)); };
+    window.confirm = () => true;
+    window.prompt = () => null;
+  }
 
   // ---- Watching the page ----
 
@@ -314,8 +370,10 @@ function install() {
     };
   }
 
+  const usesForms = !!config && config.state !== 'baseline' && stateInfo(config.state).mode === 'input';
   let flip: Flip | null = null;
   let strained: Overflow[] = [];
+  let formResults: FormResult[] = [];
 
   /** Applies the language states, which change the finished page rather than its data. */
   async function transform() {
@@ -326,6 +384,11 @@ function install() {
       const before = findOverflow(nodes, visible);
       flip = await flipPage(nodes, describe, wait);
       if (!flip?.already) strained = listOverflow(findOverflow(nodes, visible), before);
+    }
+    if (usesForms) {
+      lockPage();
+      formResults = await useForms(config!.state as StateId, { visible, ignored: inDevtools, describe, lines: readLines, wait, sent, alerts });
+      strained = listOverflow(findOverflow(textWith(LONG_WORD), visible));
     }
     if (config?.state === 'translated') {
       const nodes = own();
@@ -353,6 +416,9 @@ function install() {
       lines,
       uiLines: lines.filter((l) => /\p{L}{2}/u.test(l) && !isData(l)),
       flip,
+      forms: document.body ? findForms(visible, inDevtools).length : 0,
+      formResults,
+      typedHtmlRan: typedHtmlRan(),
       indicators: countIndicators(lines),
       alertVisible,
       scrollsSideways: !!root && root.scrollWidth > root.clientWidth + 1,
@@ -386,7 +452,7 @@ function install() {
   }
 
   // Runs by itself, so that replays change the page too.
-  const changed = config?.state === 'rtl' || config?.state === 'translated' ? quiet().then(transform) : null;
+  const changed = usesForms || config?.state === 'rtl' || config?.state === 'translated' ? quiet().then(transform) : null;
 
   /** Waits until the page has reacted, then describes it. */
   async function settle(): Promise<Snapshot> {
