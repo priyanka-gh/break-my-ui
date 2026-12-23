@@ -1,10 +1,11 @@
 import { emptyLists, hasItems, lengthen, LONG_WORD, shapeOf, visibleTextKeys } from '../shared/mutate.ts';
 import { isLoadingLine } from '../shared/evaluate.ts';
-import { CONFIG_KEY, stateInfo, type Call, type Overflow, type PageConfig, type Snapshot } from '../shared/types.ts';
+import { copyDatabases, dropCopies, useCopies } from './databases.ts';
+import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Overflow, type PageConfig, type Snapshot } from '../shared/types.ts';
 
 declare global {
   interface Window {
-    __breakMyUI?: { token: string; config: PageConfig | null; peek(): Snapshot; settle(): Promise<Snapshot> };
+    __breakMyUI?: { token: string; config: PageConfig | null; peek(): Snapshot; settle(): Promise<Snapshot>; copyDatabases(token: string): Promise<string[]> };
   }
 }
 
@@ -20,6 +21,15 @@ function install() {
     // Storage is blocked or damaged: only observe.
   }
 
+  try {
+    if (config) useCopies(config.token);
+    const drop = sessionStorage.getItem(DROP_KEY);
+    sessionStorage.removeItem(DROP_KEY);
+    void dropCopies(drop).catch(() => {});
+  } catch {
+    // Storage is blocked, so the app cannot save anything either.
+  }
+
   const calls = new Map<string, Call>();
   const bodies = new Map<string, unknown>();
   const errors: string[] = [];
@@ -29,6 +39,7 @@ function install() {
   let firstHitAt = 0;
   let lastChange = performance.now();
 
+  const seen = new Set<string>();
   const touch = () => { lastChange = performance.now(); };
   const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -63,7 +74,8 @@ function install() {
   const start = () => { pending++; touch(); };
   const finish = () => { pending--; touch(); };
 
-  const FAILED = JSON.stringify({ error: 'Internal Server Error', message: 'Simulated by BreakMyUI' });
+  const failure = config && config.state !== 'baseline' ? FAILURES[config.state] : undefined;
+  const FAILED = JSON.stringify({ error: failure?.text, message: 'Simulated by BreakMyUI' });
   const BLOCKED = JSON.stringify({ error: 'Blocked by BreakMyUI while test data is on' });
 
   const realFetch = window.fetch;
@@ -79,13 +91,14 @@ function install() {
     if (info.ignore) return realFetch.call(window, input, init);
 
     const { key } = info;
+    seen.add(key);
     const fake = (status: number, statusText: string, body: string) =>
       new Response(body, { status, statusText, headers: { 'content-type': 'application/json' } });
     start();
     try {
       if (mustBlock(method, key)) return fake(403, 'Forbidden', BLOCKED);
       const state = stateFor(method, key);
-      if (state === 'error') return fake(500, 'Internal Server Error', FAILED);
+      if (state && failure) return fake(failure.status, failure.text, FAILED);
       if (state === 'slow') {
         const signal = init?.signal ?? request?.signal;
         await new Promise<void>((resolve, reject) => {
@@ -156,12 +169,13 @@ function install() {
     const info = opened.get(this);
     if (!info) return realSend.call(this, body);
     const { method, key } = info;
+    seen.add(key);
     const later = (run: () => void) => (info.async ? void setTimeout(run) : run());
 
     if (mustBlock(method, key)) return later(() => fakeXhr(this, 403, 'Forbidden', BLOCKED));
     const state = stateFor(method, key);
     start();
-    if (state === 'error') return later(() => { fakeXhr(this, 500, 'Internal Server Error', FAILED); finish(); });
+    if (state && failure) return later(() => { fakeXhr(this, failure.status, failure.text, FAILED); finish(); });
 
     let ended = false;
     const end = () => { if (!ended) { ended = true; finish(); } };
@@ -329,12 +343,16 @@ function install() {
       await wait(100);
       const now = performance.now();
       if (config?.state === 'slow') {
-        if (firstHitAt ? now - firstHitAt >= SLOW_LOOK_MS : document.readyState === 'complete' && pending === 0 && now - lastChange > 3000) break;
+        if (firstHitAt ? now - firstHitAt >= SLOW_LOOK_MS : document.readyState !== 'loading' && pending === 0 && now - lastChange > 3000) break;
         continue;
       }
-      if (document.readyState !== 'complete' || pending > 0 || now - lastChange < 700) continue;
+      // Apps can pause between starting up and making their first call.
+      const waiting = config?.targets.some((key) => !seen.has(key));
+      // A slow font or image can hold up "complete" long after the page is usable.
+      const quiet = waiting ? 3000 : document.readyState === 'complete' ? 700 : 2000;
+      if (document.readyState === 'loading' || pending > 0 || now - lastChange < quiet) continue;
       // Data libraries often retry failed calls while still showing a spinner.
-      if (config?.state === 'error' && countIndicators(readLines()) > config.baseIndicators) continue;
+      if (config && failure && countIndicators(readLines()) > config.baseIndicators) continue;
       break;
     }
     return peek();
@@ -362,6 +380,7 @@ function install() {
     reset.textContent = 'Reset';
     reset.addEventListener('click', () => {
       sessionStorage.removeItem(CONFIG_KEY);
+      sessionStorage.setItem(DROP_KEY, config!.token);
       location.reload();
     });
     bar.append(label, reset);
@@ -371,7 +390,7 @@ function install() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showBanner, { once: true });
   else showBanner();
 
-  Object.defineProperty(window, '__breakMyUI', { value: { token: config?.token ?? '', config, peek, settle } });
+  Object.defineProperty(window, '__breakMyUI', { value: { token: config?.token ?? '', config, peek, settle, copyDatabases } });
 }
 
 if (!window.__breakMyUI) install();

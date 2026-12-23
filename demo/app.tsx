@@ -58,6 +58,7 @@ function FixedOrders() {
   return (
     <>
       <h1>Orders</h1>
+      {location.search.includes('slowfile') && <img src="/slow.png" alt="" />}
       {failed ? (
         <div role="alert"><p>We couldn't load your orders.</p><button onClick={load}>Try again</button></div>
       ) : !data ? (
@@ -93,8 +94,47 @@ function SavedList() {
   return <><h1>Orders</h1>{orders.length ? <Rows orders={orders} /> : <p>No orders yet. New orders will appear here.</p>}</>;
 }
 
+/** Handles an expired session well (/session) or by reloading forever (/loop). */
+function Session({ onExpired }: { onExpired: () => void }) {
+  const [text, setText] = useState('Loading…');
+  useEffect(() => {
+    void fetch('/api/me').then(async (r) => {
+      if (r.status === 401) onExpired();
+      else setText(r.ok ? `Signed in as ${(await r.json()).name}` : 'Something went wrong. Please try again.');
+    });
+  }, []);
+  return <p>{text}</p>;
+}
+
+/** Keeps its orders and a login token in IndexedDB. */
+function DatabaseOrders() {
+  const [view, setView] = useState<{ user: string; orders: Order[] } | null>(null);
+  useEffect(() => {
+    const opening = indexedDB.open('shop', 1);
+    opening.onupgradeneeded = () => {
+      opening.result.createObjectStore('orders', { keyPath: 'id' });
+      opening.result.createObjectStore('login');
+    };
+    opening.onsuccess = async () => {
+      const db = opening.result;
+      const login = db.transaction('login').objectStore('login').get('user');
+      const user = await new Promise<string>((r) => { login.onsuccess = () => r(login.result ?? 'nobody'); });
+      const { ok, body } = await getOrders();
+      if (!ok) return setView({ user, orders: [] });
+      const store = db.transaction('orders', 'readwrite').objectStore('orders');
+      store.clear();
+      body.orders.forEach((o) => store.put(o));
+      setView({ user, orders: body.orders });
+    };
+  }, []);
+  if (!view) return <p>Loading…</p>;
+  return <><p>Database user: {view.user}</p>{view.orders.length ? <Rows orders={view.orders} /> : <p>No orders yet. New orders will appear here.</p>}</>;
+}
+
 // A write on page load, to prove that BreakMyUI blocks it during a run.
 if (location.pathname !== '/static') void fetch('/api/visits', { method: 'POST' });
 
-const pages: Record<string, React.ReactNode> = { '/fixed': <FixedOrders />, '/saved': <SavedOrders />, '/static': <h1>No API calls here</h1> };
+const pages: Record<string, React.ReactNode> = { '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
+  '/session': <Session onExpired={() => { location.href = '/signin'; }} />, '/signin': <h1>Please sign in</h1>,
+  '/loop': <Session onExpired={() => { location.href = '/loop?again'; }} />, '/db': <DatabaseOrders />, '/static': <h1>No API calls here</h1> };
 createRoot(document.getElementById('root')!).render(pages[location.pathname] ?? <BrokenOrders />);

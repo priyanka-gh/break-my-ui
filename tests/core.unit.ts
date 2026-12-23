@@ -82,3 +82,15 @@ test('a page that still looks normal is judged gently', () => {
   assert.equal(evaluate('slow', snap(), snap()).status, 'passed');
   assert.equal(evaluate('error', snap(), snap()).problems[0]!.title, 'Failure not mentioned');
 });
+
+test('logged out accepts a redirect; other states question it', () => {
+  assert.equal(evaluate('loggedout', snap(), snap({ path: '/login', hits: 0 })).status, 'passed');
+  assert.equal(evaluate('error', snap(), snap({ path: '/login', hits: 0 })).status, 'check');
+});
+
+test('access messages count only for the state they fit', () => {
+  const page = { lines: ['Orders', 'Only admins may view this'] };
+  assert.equal(evaluate('forbidden', snap(), snap(page)).status, 'passed');
+  assert.equal(evaluate('error', snap(), snap(page)).status, 'check');
+  assert.equal(evaluate('loggedout', snap(), snap({ lines: ['Orders', 'Your session has ended'] })).status, 'passed');
+});

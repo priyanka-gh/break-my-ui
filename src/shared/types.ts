@@ -1,18 +1,30 @@
-export type StateId = 'empty' | 'error' | 'slow' | 'long';
+export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden';
 
 export const STATES: { id: StateId; name: string; change: string }[] = [
   { id: 'empty', name: 'Empty', change: 'Every list in the response was empty' },
   { id: 'error', name: 'Error', change: 'The call returned a 500 error' },
   { id: 'slow', name: 'Slow', change: 'The response was held back for 5 seconds' },
   { id: 'long', name: 'Long text', change: 'Displayed names and labels were about 80 characters long' },
+  { id: 'loggedout', name: 'Logged out', change: 'Every call returned 401, as if the session had expired' },
+  { id: 'forbidden', name: 'No permission', change: 'The call returned 403, as if the user lacked access' },
 ];
+
+/** States that work by making calls fail. */
+export const FAILURES: Partial<Record<StateId, { status: number; text: string }>> = {
+  error: { status: 500, text: 'Internal Server Error' },
+  loggedout: { status: 401, text: 'Unauthorized' },
+  forbidden: { status: 403, text: 'Forbidden' },
+};
 
 export const stateInfo = (id: StateId) => STATES.find((s) => s.id === id)!;
 
 export const CONFIG_KEY = '__breakmyui';
+/** Holds the token of a finished test whose database copies can be deleted. */
+export const DROP_KEY = '__breakmyui_drop';
 
 /** Written to the tab's sessionStorage so the page script can read it before the app starts. */
 export interface PageConfig {
+  /** Starts with the time it was made. */
   token: string;
   state: StateId | 'baseline';
   /** Calls to change, as origin + pathname. */
@@ -103,6 +115,8 @@ export type Message =
 /** The app's own browser storage, kept so that fake data never outlives a test. */
 export interface SavedStorage {
   origin: string;
+  /** The page being tested, because a test may redirect away from it. */
+  url: string;
   local: Record<string, string>;
   session: Record<string, string>;
 }

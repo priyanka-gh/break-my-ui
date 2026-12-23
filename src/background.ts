@@ -1,10 +1,13 @@
-import { evaluate, skipReason } from './shared/evaluate.ts';
+import { evaluate, keepsReloading, skipReason } from './shared/evaluate.ts';
 import {
-  allowKey, CONFIG_KEY, runKey, savedKey, stateInfo, STATES,
+  allowKey, CONFIG_KEY, DROP_KEY, runKey, savedKey, stateInfo, STATES,
   type Message, type PageConfig, type Run, type Snapshot, type SavedStorage, type StateId, type StateResult,
 } from './shared/types.ts';
 
 class Stopped extends Error {}
+class KeepsReloading extends Error {}
+
+const newToken = () => `${Date.now()}-${crypto.randomUUID()}`;
 
 /** Keeps runs on pages with many calls to a sensible length. */
 const MAX_CALLS = 5;
@@ -33,10 +36,10 @@ const saved = new Map<number, SavedStorage>();
 /** Copies the app's storage once, before any test data can reach it. */
 async function saveStorage(tabId: number) {
   if (await getSaved(tabId)) return;
-  const copy = await inPage(tabId, (configKey: string): SavedStorage => {
-    const read = (store: Storage) => Object.fromEntries(Object.keys(store).filter((k) => k !== configKey).map((k) => [k, store.getItem(k)!]));
-    return { origin: location.origin, local: read(localStorage), session: read(sessionStorage) };
-  }, CONFIG_KEY);
+  const copy = await inPage(tabId, (own: string[]): SavedStorage => {
+    const read = (store: Storage) => Object.fromEntries(Object.keys(store).filter((k) => !own.includes(k)).map((k) => [k, store.getItem(k)!]));
+    return { origin: location.origin, url: location.href, local: read(localStorage), session: read(sessionStorage) };
+  }, [CONFIG_KEY, DROP_KEY]);
   saved.set(tabId, copy);
   // Also survives this worker being shut down. Held in memory by Chrome, never on disk.
   await chrome.storage.session.set({ [savedKey(tabId)]: copy }).catch(() => {});
@@ -51,10 +54,36 @@ async function forgetSaved(tabId: number) {
   await chrome.storage.session.remove(savedKey(tabId));
 }
 
+/** Repeats a step that a navigating page can cut off. Only for steps that are safe to repeat. */
+async function persist<T>(step: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await step();
+    } catch (error) {
+      if (attempt === 8) throw error;
+      await wait(250);
+    }
+  }
+}
+
+/** Ends a reload loop by giving the page normal responses again, still on copied data. */
+async function calm(tabId: number, config: PageConfig) {
+  const normal = JSON.stringify({ ...config, state: 'baseline' });
+  for (let i = 0; i < 40; i++) {
+    const state = await inPage(tabId, (key: string, value: string) => {
+      sessionStorage.setItem(key, value);
+      return window.__breakMyUI?.config?.state;
+    }, CONFIG_KEY, normal).catch(() => undefined);
+    if (state === 'baseline') break;
+    await wait(100);
+  }
+  await settle(tabId);
+}
+
 /** Puts the app's storage back, sets the config and reloads, all in one step. */
 async function restart(tabId: number, config: PageConfig | null) {
   const copy = (await getSaved(tabId)) ?? null;
-  await inPage(tabId, (configKey: string, value: string | null, original: SavedStorage | null) => {
+  await persist(() => inPage(tabId, (configKey: string, dropKey: string, value: string | null, original: SavedStorage | null) => {
     if (original && original.origin === location.origin) {
       const restore = (store: Storage, items: Record<string, string>) => {
         for (const key of Object.keys(store)) if (!(key in items)) store.removeItem(key);
@@ -65,25 +94,34 @@ async function restart(tabId: number, config: PageConfig | null) {
     }
     if (value === null) sessionStorage.removeItem(configKey);
     else sessionStorage.setItem(configKey, value);
+    const finished = window.__breakMyUI?.token;
+    if (finished) sessionStorage.setItem(dropKey, finished);
     // The page is about to go: stop it saving test data on its way out.
     Storage.prototype.setItem = Storage.prototype.removeItem = Storage.prototype.clear = () => {};
-    location.reload();
-  }, CONFIG_KEY, config && JSON.stringify(config), copy);
+    // A test may have redirected, so always go back to the page being tested.
+    const back = original && original.origin === location.origin && original.url !== location.href ? new URL(original.url) : null;
+    if (back && back.pathname + back.search !== location.pathname + location.search) location.replace(back.href);
+    else location.reload();
+  }, CONFIG_KEY, DROP_KEY, config && JSON.stringify(config), copy));
 }
 
-/** Reloads with a config and resolves once that exact load has started. */
-async function load(tabId: number, config: PageConfig) {
+/**
+ * Reloads with a config and resolves once that exact load has started.
+ * Returns the names of databases that were too large to copy.
+ */
+async function load(tabId: number, config: PageConfig): Promise<string[]> {
+  const empty = (await persist(() => inPage(tabId, (token: string) => window.__breakMyUI!.copyDatabases(token), config.token))) ?? [];
   await restart(tabId, config);
   for (let i = 0; i < 100; i++) {
     await wait(100);
     const token = await inPage(tabId, () => window.__breakMyUI?.token).catch(() => undefined);
-    if (token === config.token) return;
+    if (token === config.token) return empty;
   }
   throw new Error('The page did not reload in time. Is your local server running?');
 }
 
 async function settle(tabId: number): Promise<Snapshot> {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const snap = await inPage(tabId, () => window.__breakMyUI!.settle());
       if (snap) return snap;
@@ -92,7 +130,7 @@ async function settle(tabId: number): Promise<Snapshot> {
     }
     await wait(500);
   }
-  throw new Error('The page kept navigating away, so it could not be checked.');
+  throw new KeepsReloading('This page keeps reloading or redirecting, so it could not be checked.');
 }
 
 async function screenshot(tabId: number): Promise<string | undefined> {
@@ -129,11 +167,12 @@ async function runChecks(tabId: number, only?: string[]) {
     await save();
     const allowWrites = await allowedWrites(run.origin);
     const config = (state: PageConfig['state'], targets: string[]): PageConfig => ({
-      token: crypto.randomUUID(), state, targets, longKeys: run.longKeys, allowWrites, baseIndicators: run.baseIndicators,
+      token: newToken(), state, targets, longKeys: run.longKeys, allowWrites, baseIndicators: run.baseIndicators,
     });
 
     await saveStorage(tabId);
-    await load(tabId, config('baseline', []));
+    const expected = await inPage(tabId, () => window.__breakMyUI!.peek().calls.map((c) => c.key)).catch(() => []);
+    const tooLarge = await load(tabId, config('baseline', expected));
     const base = await settle(tabId);
     guard();
     run.blocked = base.blocked;
@@ -153,14 +192,17 @@ async function runChecks(tabId: number, only?: string[]) {
     run.screenshotsMissing = !run.baselineShot;
 
     // One call at a time, or the first failure on the page hides all the others.
+    const notes: string[] = [];
     const plan: { state: StateId; name: string; targets: string[] }[] = [];
     for (const { id: state, name } of STATES) {
       const each = state === 'empty' ? working.filter((c) => c.hasItems && run.targets.includes(c.key)).map((c) => c.key) : run.targets;
-      if (state === 'long' || each.length < 2) plan.push({ state, name, targets: each.length ? each : run.targets });
+      if (state === 'long' || state === 'loggedout' || each.length < 2) plan.push({ state, name, targets: each.length ? each : run.targets });
       else plan.push(...each.slice(0, MAX_CALLS).map((key) => ({ state, name, targets: [key] })));
     }
     run.total = plan.length;
-    if (run.targets.length > MAX_CALLS) run.message = `This page makes ${run.targets.length} calls. Only the first ${MAX_CALLS} were tested one by one; pick a call above to test another.`;
+    if (tooLarge.length) notes.push(`These databases were too large to copy, so the app started with them empty: ${tooLarge.join(', ')}.`);
+    if (run.targets.length > MAX_CALLS) notes.push( `This page makes ${run.targets.length} calls. Only the first ${MAX_CALLS} were tested one by one; pick a call above to test another.`);
+    run.message = notes.join(' ');
 
     for (const { state, name, targets } of plan) {
       guard();
@@ -173,9 +215,18 @@ async function runChecks(tabId: number, only?: string[]) {
         run.results.push({ id, state, targets, status: 'skipped', problems: [], errors: [], note: reason });
         continue;
       }
-      await load(tabId, config(state, targets));
-      const snap = await settle(tabId);
+      const current = config(state, targets);
+      await load(tabId, current);
+      const snap = await settle(tabId).catch((error) => {
+        if (error instanceof KeepsReloading) return null;
+        throw error;
+      });
       guard();
+      if (!snap) {
+        run.results.push({ id, targets, ...keepsReloading(state) });
+        await calm(tabId, current);
+        continue;
+      }
       const result: StateResult = { id, targets, ...evaluate(state, base, snap), screenshot: await screenshot(tabId) };
       run.results.push(result);
       run.blocked = [...new Set([...run.blocked, ...snap.blocked])];
@@ -186,7 +237,9 @@ async function runChecks(tabId: number, only?: string[]) {
     run.status = error instanceof Stopped ? 'stopped' : 'failed';
     run.message = error instanceof Stopped ? 'You stopped this run.' : error instanceof Error ? error.message : String(error);
   } finally {
-    await reset(tabId).catch(() => {});
+    await reset(tabId).catch(() => {
+      run.message = `${run.message} The page could not be put back to normal. Click Reset on the page before you use it.`.trim();
+    });
     await save();
     active.delete(tabId);
   }
@@ -201,7 +254,7 @@ async function apply(tabId: number, state: StateId, targets: string[], longKeys:
   if (active.has(tabId)) return;
   const origin = await inPage(tabId, () => location.origin);
   await saveStorage(tabId);
-  await load(tabId, { token: crypto.randomUUID(), state, targets, longKeys, baseIndicators, allowWrites: await allowedWrites(origin) });
+  await load(tabId, { token: newToken(), state, targets, longKeys, baseIndicators, allowWrites: await allowedWrites(origin) });
 }
 
 async function register(pattern: string) {

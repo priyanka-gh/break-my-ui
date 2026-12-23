@@ -17,7 +17,7 @@ const test = base.extend<{ context: BrowserContext; panelFor: (path: string) => 
     await use(async (path) => {
       const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       const app = await context.newPage();
-      await app.goto(site + path);
+      await app.goto(site + path, { waitUntil: 'domcontentloaded' });
       const tabId = await worker.evaluate(async (url) => (await chrome.tabs.query({})).find((t) => t.url === url)!.id, site + path);
       const panel = await context.newPage();
       await panel.setViewportSize({ width: 380, height: 900 });
@@ -34,22 +34,22 @@ const runAll = async (app: Page, panel: Page) => {
 };
 
 for (const path of ['/orders', '/orders?xhr=1']) {
-  test(`finds all four planted bugs on ${path}`, async ({ panelFor }) => {
+  test(`finds every planted bug on ${path}`, async ({ panelFor }) => {
     const { app, panel } = await panelFor(path);
     await runAll(app, panel);
-    await expect(panel.getByRole('heading', { level: 2 })).toHaveText('4 problems in 4 checks');
-    for (const title of ['Empty: no message shown', 'Error: page goes blank', 'Slow: no loading indicator', 'Long text: text overflows']) {
+    await expect(panel.getByRole('heading', { level: 2 })).toHaveText('6 problems in 6 checks');
+    for (const title of ['Empty: no message shown', 'Error: page goes blank', 'Slow: no loading indicator', 'Long text: text overflows', 'Logged out: page goes blank', 'No permission: page goes blank']) {
       await expect(panel.getByRole('heading', { name: title })).toBeVisible();
     }
   });
 }
 
-for (const path of ['/fixed', '/fixed?xhr=1']) {
+for (const path of ['/fixed', '/fixed?xhr=1', '/fixed?slowfile=1']) {
   test(`reports nothing on ${path}`, async ({ panelFor }) => {
     const { app, panel } = await panelFor(path);
     await runAll(app, panel);
-    await expect(panel.getByRole('heading', { level: 2 })).toHaveText('0 problems in 4 checks');
-    await expect(panel.locator('[data-status="passed"]')).toHaveCount(4);
+    await expect(panel.getByRole('heading', { level: 2 })).toHaveText('0 problems in 6 checks');
+    await expect(panel.locator('[data-status="passed"]')).toHaveCount(6);
   });
 }
 
@@ -125,4 +125,55 @@ test('tests calls one by one and never leaves fake data behind', async ({ panelF
   await app.getByRole('button', { name: 'Reset' }).click();
   await expect(app.getByText('Mina Park')).toBeVisible();
   await expect.poll(saved).toBe(before);
+});
+
+test('accepts a redirect to sign in, then returns to the page', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/session');
+  await runAll(app, panel);
+  await expect(panel.getByText('The page sent the user to /signin.')).toBeVisible();
+  // The check after the redirect must run on the original page again.
+  await expect(panel.getByRole('heading', { name: 'No permission' })).toBeVisible();
+  await expect(panel.locator('li', { hasText: 'No permission' })).toHaveAttribute('data-status', 'passed');
+  await expect(app).toHaveURL(`${site}/session`);
+  await expect(app.getByText('Signed in as Asha Rao')).toBeVisible();
+});
+
+test('reports a page that reloads forever', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/loop');
+  await runAll(app, panel);
+  await expect(panel.getByRole('heading', { name: 'Logged out: page keeps reloading' })).toBeVisible();
+  // The next check must still work, on the original address.
+  await expect(panel.locator('li', { hasText: 'No permission' })).toHaveAttribute('data-status', 'passed');
+  await expect(app).toHaveURL(`${site}/loop`);
+  await expect(app.getByText('Signed in as Asha Rao')).toBeVisible();
+});
+
+test('never changes the real IndexedDB', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/db');
+  await expect(app.getByText('Mina Park')).toBeVisible();
+  const open = (mode: IDBTransactionMode) => app.evaluate((mode) => new Promise<string>((resolve) => {
+    const opening = indexedDB.open('shop');
+    opening.onsuccess = () => {
+      const tx = opening.result.transaction(['login', 'orders'], mode);
+      // Values that JSON cannot carry must survive the copy too.
+      if (mode === 'readwrite') { tx.objectStore('login').put('Asha', 'user'); tx.objectStore('login').put(new Date(0), 'since'); }
+      const all = [tx.objectStore('login').getAll(), tx.objectStore('orders').getAll()];
+      tx.oncomplete = () => { opening.result.close(); resolve(JSON.stringify(all.map((r) => r.result))); };
+    };
+  }), mode);
+  const before = await open('readwrite');
+  await app.reload();
+  await expect(app.getByText('Database user: Asha')).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Empty' }).click();
+  await expect(app.getByText('No orders yet')).toBeVisible();
+  // The copy keeps the login, so the page is still signed in.
+  await expect(app.getByText('Database user: Asha')).toBeVisible();
+  await panel.getByRole('button', { name: 'Reset' }).click();
+  await expect(app.getByText('Mina Park')).toBeVisible();
+
+  await runAll(app, panel);
+  await expect(app.getByText('Database user: Asha')).toBeVisible();
+  expect(await open('readonly')).toBe(before);
+  await expect.poll(() => app.evaluate(async () => (await indexedDB.databases()).map((d) => d.name))).toEqual(['shop']);
 });

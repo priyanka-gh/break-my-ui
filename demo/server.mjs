@@ -31,9 +31,11 @@ createServer((req, res) => {
     if (req.method === 'POST') visits++;
     return send('json', JSON.stringify({ visits }));
   }
+  // Like a font or image on a slow outside server.
+  if (pathname === '/slow.png') return void setTimeout(() => send('html', '', 404), 20_000);
   if (pathname === '/app.js') return send('js', script);
   if (pathname === '/demo.css') return send('css', css);
-  if (['/', '/orders', '/fixed', '/saved', '/static'].includes(pathname)) return send('html', page);
+  if (['/', '/orders', '/fixed', '/saved', '/session', '/signin', '/loop', '/db', '/static'].includes(pathname)) return send('html', page);
   send('html', 'Not found', 404);
 }).listen(port, 'localhost', () => {
   console.log(`Broken page: http://localhost:${port}/orders`);
