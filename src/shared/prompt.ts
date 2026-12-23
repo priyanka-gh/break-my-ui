@@ -7,7 +7,9 @@ export function fixPrompt(run: Run, result: StateResult): string {
       ? `The page ${run.path} does not follow its design system consistently. Find the cause in this codebase and fix it.`
       : `The page ${run.path} breaks when ${{ design: '', data: 'its data is unusual', language: 'its language changes', access: 'people use a keyboard or a screen reader', input: 'its forms are used in unexpected ways' }[stateInfo(result.state).mode]}. Find the cause in this codebase and fix it.`,
     '',
-    `What was tested: ${stateInfo(result.state).change}.`,
+    result.scenario
+      ? `What was tested: "${result.name}". The call returned status ${result.scenario.status}${result.scenario.delay ? ` after ${result.scenario.delay} seconds` : ''}.`
+      : `What was tested: ${stateInfo(result.state).change}.`,
     '',
     'What went wrong:',
     ...result.problems.map((p) => `- ${p.title}${p.severity === 'check' ? ' (needs checking)' : ''}: ${p.detail}`),

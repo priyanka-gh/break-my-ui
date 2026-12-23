@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DesignRulesForm } from './DesignRulesForm.tsx';
+import { Scenarios } from './Scenarios.tsx';
+import { canExport, playwrightTests } from '../shared/playwright.ts';
 import { fixPrompt } from '../shared/prompt.ts';
-import { allowKey, MODES, stateInfo, STATES, type ModeId, type Run, type StateId, type StateResult } from '../shared/types.ts';
+import { allowKey, MODES, stateInfo, STATES, type ModeId, type Run, type Scenario, type StateId, type StateResult } from '../shared/types.ts';
 import { send, useTab, type Page } from './useTab.ts';
 
 const STATUS_WORD = { problem: 'Problem', check: 'Check this', passed: 'Passed', skipped: 'Skipped' } as const;
 const ORDER = { problem: 0, check: 1, passed: 2, skipped: 3 } as const;
 const shortCall = (key: string) => new URL(key).pathname;
+const nameOf = (r: StateResult) => r.name ?? stateInfo(r.state).name;
 /** The call a result is about, when the page makes several. */
 const named = (run: Run, r: StateResult) => (run.targets.length > 1 && r.targets.length === 1 ? shortCall(r.targets[0]!) : '');
 
@@ -42,16 +45,16 @@ export function App() {
   const config = page.config && page.config.state !== 'baseline' ? page.config : null;
   const start = (targets?: string[]) => attempt(() => send({ type: 'run', tabId, modes, targets }));
   const reset = () => attempt(() => send({ type: 'reset', tabId }));
-  const show = (state: StateId, from: { targets: string[]; longKeys: string[]; baseIndicators: number }) =>
-    attempt(() => send({ type: 'apply', tabId, state, targets: from.targets, longKeys: from.longKeys, baseIndicators: from.baseIndicators }));
-  const replay = (r: StateResult) => { if (report) void show(r.state, { ...report, targets: r.targets }); };
+  const show = (state: StateId, from: { targets: string[]; longKeys: string[]; baseIndicators: number }, scenario?: Scenario) =>
+    attempt(() => send({ type: 'apply', tabId, state, targets: from.targets, longKeys: from.longKeys, baseIndicators: from.baseIndicators, scenario }));
+  const replay = (r: StateResult) => { if (report) void show(r.state, { ...report, targets: r.targets }, r.scenario); };
   const detail = report?.results.find((r) => r.id === open);
 
   return (
     <Shell place={page.origin + page.path}>
       {config && (
         <div className="notice" role="status">
-          <span>Test data is on: {stateInfo(config.state as StateId).name}</span>
+          <span>Test data is on: {config.scenario?.name ?? stateInfo(config.state as StateId).name}</span>
           <button className="small" onClick={reset}>Reset</button>
         </div>
       )}
@@ -60,7 +63,7 @@ export function App() {
         <Detail run={report} result={detail} onBack={() => setOpen(null)} onReplay={() => replay(detail)} />
       ) : (
         <>
-          <Start key={page.origin + page.path} page={page} tabId={tabId} canTry={!config} modes={modes} onModes={setModes} onRun={start} onTry={(state, targets) => show(state, { targets, longKeys: page.snap.longKeys, baseIndicators: page.snap.indicators })} />
+          <Start key={page.origin + page.path} page={page} tabId={tabId} canTry={!config} modes={modes} onModes={setModes} onRun={start} onTry={(state, targets, scenario) => show(state, { targets, longKeys: page.snap.longKeys, baseIndicators: page.snap.indicators }, scenario)} />
           {report && <Report run={report} onOpen={setOpen} onReplay={replay} />}
         </>
       )}
@@ -122,12 +125,12 @@ function Start({ page, tabId, canTry, modes, onModes, onRun, onTry }: {
   modes: ModeId[];
   onModes: (modes: ModeId[]) => void;
   onRun: (targets?: string[]) => void;
-  onTry: (state: StateId, targets: string[]) => void;
+  onTry: (state: StateId, targets: string[], scenario?: Scenario) => void;
 }) {
   const [target, setTarget] = useState('');
   const calls = page.snap.calls;
   const chosen = calls.some((c) => c.key === target) ? target : '';
-  const states = STATES.filter((s) => modes.includes(s.mode) && (s.mode !== 'data' || calls.length > 0) && (s.mode !== 'input' || page.snap.forms > 0));
+  const states = STATES.filter((s) => s.id !== 'scenario' && modes.includes(s.mode) && (s.mode !== 'data' || calls.length > 0) && (s.mode !== 'input' || page.snap.forms > 0));
   return (
     <section>
       <button className="primary" disabled={!modes.length} onClick={() => onRun(chosen ? [chosen] : undefined)}>Break this page</button>
@@ -150,6 +153,7 @@ function Start({ page, tabId, canTry, modes, onModes, onRun, onTry }: {
           </select>
         </label>
       )}
+      {calls.length > 0 && modes.includes('data') && <Scenarios key={page.path} origin={page.origin} path={page.path} tabId={tabId} calls={calls} canShow={canTry} onShow={(s) => onTry('scenario', [s.call], s)} />}
       {states.length > 0 && canTry && (
         <div className="field" role="group" aria-label="Look at one state">
           <span>Or look at one state</span>
@@ -192,13 +196,13 @@ function Report({ run, onOpen, onReplay }: { run: Run; onOpen: (id: string) => v
         {results.map((r) => (
           <li key={r.id} data-status={r.status}>
             <p className="status">{STATUS_WORD[r.status]}</p>
-            <h3>{stateInfo(r.state).name}{r.problems[0] ? `: ${r.problems[0].title[0]!.toLowerCase() + r.problems[0].title.slice(1)}` : ''}</h3>
+            <h3>{nameOf(r)}{r.problems[0] ? `: ${r.problems[0].title[0]!.toLowerCase() + r.problems[0].title.slice(1)}` : ''}</h3>
             {named(run, r) && <p>{named(run, r)}</p>}
             <p>{r.problems[0]?.detail ?? r.note}</p>
             {r.status !== 'skipped' && (
               <div className="chips">
-                {r.problems.length > 0 && <button className="small" onClick={() => onOpen(r.id)} aria-label={`Details for ${stateInfo(r.state).name} ${named(run, r)}`.trim()}>Details</button>}
-                <button className="small" onClick={() => onReplay(r)} aria-label={`Replay ${stateInfo(r.state).name} ${named(run, r)}`.trim()}>Replay</button>
+                {r.problems.length > 0 && <button className="small" onClick={() => onOpen(r.id)} aria-label={`Details for ${nameOf(r)} ${named(run, r)}`.trim()}>Details</button>}
+                <button className="small" onClick={() => onReplay(r)} aria-label={`Replay ${nameOf(r)} ${named(run, r)}`.trim()}>Replay</button>
                 {r.problems.length > 0 && <CopyPrompt run={run} result={r} />}
               </div>
             )}
@@ -206,8 +210,24 @@ function Report({ run, onOpen, onReplay }: { run: Run; onOpen: (id: string) => v
         ))}
       </ul>
       {run.screenshotsMissing && results.length > 0 && <p>No screenshots this time. Click the BreakMyUI toolbar icon on this page, then run again.</p>}
+      {results.some(canExport) && <Export run={run} />}
       <BlockedWrites run={run} />
     </section>
+  );
+}
+
+function Export({ run }: { run: Run }) {
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([playwrightTests(run)], { type: 'text/plain' }));
+    const name = run.path.replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '') || 'home';
+    Object.assign(document.createElement('a'), { href: url, download: `${name}.breakmyui.spec.ts` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+  return (
+    <div className="field">
+      <button onClick={download}>Save as Playwright tests</button>
+      <p>Turns the Data checks into a test file for your project. Your scenarios are included as you wrote them.</p>
+    </div>
   );
 }
 
@@ -231,7 +251,7 @@ function Detail({ run, result, onBack, onReplay }: { run: Run; result: StateResu
   return (
     <section className="detail">
       <button className="back" onClick={onBack}>Back to report</button>
-      <h2 ref={heading} tabIndex={-1}>{stateInfo(result.state).name}</h2>
+      <h2 ref={heading} tabIndex={-1}>{nameOf(result)}</h2>
       <p>{stateInfo(result.state).change}.{named(run, result) && ` Call: ${named(run, result)}`}</p>
       {result.problems.map((p) => (
         <div key={p.title}>
@@ -246,7 +266,7 @@ function Detail({ run, result, onBack, onReplay }: { run: Run; result: StateResu
       {result.screenshot && run.baselineShot && (
         <div className="shots">
           <figure><img src={run.baselineShot} alt="The page with its normal data" /><figcaption>Normal</figcaption></figure>
-          <figure><img src={result.screenshot} alt={`The page in the ${stateInfo(result.state).name} state`} /><figcaption>{stateInfo(result.state).name}</figcaption></figure>
+          <figure><img src={result.screenshot} alt={`The page in the ${nameOf(result)} state`} /><figcaption>{nameOf(result)}</figcaption></figure>
         </div>
       )}
       {result.errors.length > 0 && <><h3>Uncaught errors</h3>{result.errors.map((e) => <pre key={e}>{e}</pre>)}</>}

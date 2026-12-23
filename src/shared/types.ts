@@ -1,6 +1,6 @@
 import type { DesignRules } from './design.ts';
 
-export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden' | 'translated' | 'rtl' | 'language' | 'emptyform' | 'odd' | 'double' | 'keyboard' | 'names' | 'colours' | 'spacing' | 'type';
+export type StateId = 'scenario' | 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden' | 'translated' | 'rtl' | 'language' | 'emptyform' | 'odd' | 'double' | 'keyboard' | 'names' | 'colours' | 'spacing' | 'type';
 
 export type ModeId = 'data' | 'language' | 'access' | 'input' | 'design';
 export const MODES: { id: ModeId; name: string }[] = [{ id: 'data', name: 'Data' }, { id: 'language', name: 'Language' }, { id: 'access', name: 'Access' }, { id: 'input', name: 'Input' }, { id: 'design', name: 'Design' }];
@@ -12,6 +12,7 @@ export const STATES: { id: StateId; mode: ModeId; name: string; change: string }
   { id: 'long', mode: 'data', name: 'Long text', change: 'Displayed names and labels were about 80 characters long' },
   { id: 'loggedout', mode: 'data', name: 'Logged out', change: 'Every call returned 401, as if the session had expired' },
   { id: 'forbidden', mode: 'data', name: 'No permission', change: 'The call returned 403, as if the user lacked access' },
+  { id: 'scenario', mode: 'data', name: 'Scenario', change: 'The call returned a response you wrote' },
   { id: 'translated', mode: 'language', name: 'Longer translation', change: 'Interface text was made 30% to 80% longer, as many translations are' },
   { id: 'rtl', mode: 'language', name: 'Right to left', change: 'The page was set to right to left, as for Arabic or Hebrew' },
   { id: 'language', mode: 'language', name: 'Other language', change: 'The browser asked for the page in another language' },
@@ -38,6 +39,19 @@ export const CONFIG_KEY = '__breakmyui';
 /** Holds the token of a finished test whose database copies can be deleted. */
 export const DROP_KEY = '__breakmyui_drop';
 
+/** A response written by the developer, for one call on one page. */
+export interface Scenario {
+  id: string;
+  name: string;
+  path: string;
+  call: string;
+  status: number;
+  /** In seconds. */
+  delay: number;
+  /** JSON text. */
+  body: string;
+}
+
 /** Written to the tab's sessionStorage so the page script can read it before the app starts. */
 export interface PageConfig {
   /** Starts with the time it was made. */
@@ -52,6 +66,7 @@ export interface PageConfig {
   /** Loading indicators on the normal page, so permanent ones are ignored. */
   baseIndicators: number;
   design: DesignRules;
+  scenario?: Scenario;
 }
 
 export interface Call {
@@ -131,6 +146,9 @@ export interface StateResult {
   /** Unique within a run. */
   id: string;
   state: StateId;
+  /** Set for scenarios, which have names of their own. */
+  name?: string;
+  scenario?: Scenario;
   /** The calls that were changed. */
   targets: string[];
   status: 'passed' | 'problem' | 'check' | 'skipped';
@@ -144,6 +162,7 @@ export interface Run {
   status: 'running' | 'done' | 'stopped' | 'failed' | 'nocalls';
   origin: string;
   path: string;
+  search: string;
   step: number;
   total: number;
   current: string;
@@ -161,7 +180,7 @@ export interface Run {
 export type Message =
   | { type: 'run'; tabId: number; modes: ModeId[]; targets?: string[] }
   | { type: 'stop'; tabId: number }
-  | { type: 'apply'; tabId: number; state: StateId; targets: string[]; longKeys: string[]; baseIndicators: number }
+  | { type: 'apply'; tabId: number; state: StateId; targets: string[]; longKeys: string[]; baseIndicators: number; scenario?: Scenario }
   | { type: 'reset'; tabId: number }
   | { type: 'register'; pattern: string };
 
@@ -176,5 +195,6 @@ export interface SavedStorage {
 
 export const runKey = (tabId: number) => `run:${tabId}`;
 export const savedKey = (tabId: number) => `saved:${tabId}`;
+export const scenariosKey = (origin: string) => `scenarios:${origin}`;
 export const designKey = (origin: string) => `design:${origin}`;
 export const allowKey = (origin: string) => `allow:${origin}`;

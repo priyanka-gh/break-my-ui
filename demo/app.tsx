@@ -203,7 +203,19 @@ const Cards = ({ broken }: { broken?: boolean }) => (
 // A write on page load, to prove that BreakMyUI blocks it during a run.
 if (!['/static', '/lang', '/lang-fixed', '/form', '/form-fixed', '/form-classic', '/access', '/access-fixed', '/design', '/design-fixed'].includes(location.pathname)) void fetch('/api/visits', { method: 'POST' });
 
-const pages: Record<string, React.ReactNode> = { '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
+/** Never finishes when there are no orders. */
+function FreezingOrders() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    void fetch('/api/orders').then((r) => r.json()).then(({ orders }) => {
+      while (orders && !orders.length);
+      setCount(orders?.length ?? 0);
+    });
+  }, []);
+  return <h1>Orders: {count}</h1>;
+}
+
+const pages: Record<string, React.ReactNode> = { '/freeze': <FreezingOrders />, '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
   '/session': <Session onExpired={() => { location.href = '/signin'; }} />, '/signin': <h1>Please sign in</h1>,
   '/loop': <Session onExpired={() => { location.href = '/loop?again'; }} />, '/db': <DatabaseOrders />,
   '/lang': <Settings broken />, '/lang-fixed': <Settings />,

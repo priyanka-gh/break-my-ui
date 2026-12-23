@@ -34,6 +34,10 @@ Design compares the page with your approved values if you enter them. Without th
 
 Input fills in up to 3 visible forms and presses their submit buttons. From the first keystroke, everything that would send data is blocked: `fetch`, `XMLHttpRequest`, `sendBeacon`, WebSocket messages and ordinary form submissions, including calls you have allowed for the other modes. GET requests still go out.
 
+**Scenarios.** Open "Your scenarios" to edit a call's response, status and delay yourself. "Get ideas from AI" copies a prompt with the call's field names and types, and turns the pasted reply into scenarios. BreakMyUI sends nothing to an AI service itself. Scenarios are saved in your browser and run with the Data checks.
+
+**Playwright tests.** "Save as Playwright tests" turns a report's Data checks into a test file. Problems fail until they are fixed, and anything marked "Check this" is exported as `test.fixme`. A scenario's response is written into the file, so check it for real data before you commit it.
+
 ## How it works
 
 | Part | Job |
@@ -42,6 +46,8 @@ Input fills in up to 3 visible forms and presses their submit buttons. From the 
 | `src/page/databases.ts` | Gives the app temporary copies of its IndexedDB databases during a test |
 | `src/page/language.ts` | Lengthens the page's text, flips it to right to left, asks for another language |
 | `src/page/access.ts` | Walks the page by keyboard and checks names for screen readers |
+| `src/shared/scenarios.ts` | Checks hand-written responses, writes the AI prompt and reads the reply |
+| `src/shared/playwright.ts` | Writes the Playwright test file |
 | `src/page/design.ts` | Compares colours, spacing and type |
 | `src/page/forms.ts` | Fills in and submits forms |
 | `src/background.ts` | Loads the normal page, then each state in turn, and takes screenshots |
@@ -70,6 +76,7 @@ Reports are kept until the tab or browser closes. Nothing is sent anywhere.
 - Input tests only forms that are visible when the page loads, not ones in a dialog. Forms inside web components or iframes are not found.
 - Requests sent by web workers or service workers are not blocked.
 - Access finds common keyboard and label problems. It is not a full accessibility audit: it does not check contrast, headings or live announcements, and it cannot see inside iframes or web components.
+- If a page freezes, the run stops after 75 seconds and the page cannot be reset. Close the tab and open it again. The app's own saved data may still hold test data.
 - Longer translation does not change placeholders, or text drawn in images or SVG.
 - "Check this" means the rules were unsure. Expect some false alarms on real apps.
 

@@ -1,4 +1,6 @@
 import { chromium, expect, test as base, type BrowserContext, type Page } from '@playwright/test';
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const site = 'http://localhost:4199';
@@ -309,4 +311,76 @@ test('reports nothing on the consistent design page', async ({ panelFor }) => {
   const { app, panel } = await panelFor('/design-fixed');
   await runAll(app, panel, ['Design']);
   await expect(panel.getByRole('heading', { level: 2 })).toHaveText('0 problems in 3 checks');
+});
+
+/** Saves the report as Playwright tests, runs them, and returns what happened to each. */
+async function runExport(panel: Page, name: string) {
+  const [file] = await Promise.all([panel.waitForEvent('download'), panel.getByRole('button', { name: 'Save as Playwright tests' }).click()]);
+  const dir = resolve('tests', '.exported', name);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  await writeFile(`${dir}/page.spec.ts`, await readFile(await file.path(), 'utf8'));
+  await writeFile(`${dir}/playwright.config.ts`, 'export default { workers: 2, fullyParallel: true, outputDir: "./out", reporter: "json", use: { channel: "chromium" } };');
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (/^(PW|PLAYWRIGHT|TEST_)/.test(key)) delete env[key];
+  const out = await new Promise<string>((done) => execFile('npx', ['playwright', 'test', '-c', dir], { env, maxBuffer: 1e8 }, (_, stdout) => done(stdout)));
+  const { suites } = JSON.parse(out) as { suites: { specs: { title: string; tests: { status: string }[] }[] }[] };
+  return Object.fromEntries(suites.flatMap((s) => s.specs.map((x) => [x.title, x.tests[0]!.status])));
+}
+
+test('runs a hand-written scenario and AI ideas, and exports tests that agree', async ({ panelFor }) => {
+  test.setTimeout(120_000);
+  const { app, panel } = await panelFor('/fixed');
+  await choose(panel, ['Data']);
+  await panel.bringToFront();
+  await panel.getByText('Your scenarios').click();
+  await panel.getByRole('button', { name: 'New scenario' }).click();
+  await expect(panel.getByLabel('Response')).toHaveValue(/Asha Rao/);
+  await panel.getByLabel('Name', { exact: true }).fill('Too many requests');
+  await panel.getByRole('combobox', { name: 'Status' }).selectOption('429');
+  await panel.getByLabel('Response').fill('{ broken');
+  await panel.getByRole('button', { name: 'Save scenario' }).click();
+  await expect(panel.getByRole('alert')).toContainText('not valid JSON');
+  await panel.getByLabel('Response').fill('{ "error": "Slow down" }');
+  await panel.screenshot({ path: 'test-results/panel-scenario.png', fullPage: true });
+  await panel.getByRole('button', { name: 'Save scenario' }).click();
+
+  await panel.getByRole('button', { name: 'Get ideas from AI' }).click();
+  await panel.getByText('Read the prompt').click();
+  await expect(panel.locator('pre')).toContainText('"customer": "string"');
+  await expect(panel.locator('pre')).not.toContainText('Asha');
+  await panel.getByLabel('Paste the reply here').fill('Here are some [ideas]:\n```json\n[{"name":"Orders are missing","status":200,"delay":0,"body":{"total":3}}]\n```\nGood luck!');
+  await panel.getByRole('button', { name: 'Add scenarios' }).click();
+  await expect(panel.getByRole('button', { name: 'Show Orders are missing' })).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Show Too many requests' }).click();
+  await expect(app.getByText('Test data is on: Too many requests')).toBeVisible();
+  await app.getByRole('button', { name: 'Reset' }).click();
+  await expect(app.getByText('Asha Rao')).toBeVisible();
+
+  await runAll(app, panel);
+  // The fixed page handles every failure, but still trusts the list to be there.
+  await expect(panel.getByRole('heading', { name: /^Orders are missing: / })).toBeVisible();
+  await expect(panel.locator('li[data-status="passed"]').filter({ hasText: 'Too many requests' })).toBeVisible();
+  await panel.bringToFront();
+  expect(await runExport(panel, 'fixed')).toEqual({
+    Empty: 'expected', Error: 'expected', Slow: 'expected', 'Long text': 'expected', 'Logged out': 'expected', 'No permission': 'expected',
+    'Too many requests': 'expected', 'Orders are missing': 'unexpected',
+  });
+});
+
+test('exported tests fail where the page has problems', async ({ panelFor }) => {
+  test.setTimeout(120_000);
+  const { app, panel } = await panelFor('/orders');
+  await runAll(app, panel);
+  await panel.bringToFront();
+  expect(await runExport(panel, 'orders')).toEqual({
+    Empty: 'unexpected', Error: 'unexpected', Slow: 'unexpected', 'Long text': 'unexpected', 'Logged out': 'unexpected', 'No permission': 'unexpected',
+  });
+});
+
+test('a page that freezes ends the run', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/freeze');
+  await runAll(app, panel, ['Data']);
+  await expect(panel.getByText('The page stopped responding.')).toBeVisible();
 });

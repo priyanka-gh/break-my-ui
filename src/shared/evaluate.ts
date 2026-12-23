@@ -41,7 +41,7 @@ export function skipReason(state: StateId, base: Snapshot, targets: string[]): s
   return null;
 }
 
-export function evaluate(state: StateId, base: Snapshot, now: Snapshot): Verdict {
+export function evaluate(state: StateId, base: Snapshot, now: Snapshot, failing = !!FAILURES[state]): Verdict {
   const problems: Problem[] = [];
   const errors = now.errors.filter((e) => !base.errors.includes(e));
   const done = (note = ''): Verdict => {
@@ -99,7 +99,7 @@ export function evaluate(state: StateId, base: Snapshot, now: Snapshot): Verdict
     return done('A message explained the empty list.');
   }
 
-  if (FAILURES[state]) {
+  if (failing) {
     const alert = now.alertVisible;
     const says = (words: RegExp) => messages.some((m) => words.test(m));
     const specific = (state === 'loggedout' && says(SIGN_IN_WORDS)) || (state === 'forbidden' && says(ACCESS_WORDS));
@@ -114,6 +114,13 @@ export function evaluate(state: StateId, base: Snapshot, now: Snapshot): Verdict
     else if (!explained) problems.push(problem('No error message', 'The call failed and the page did not say so.', expected));
     if (state === 'loggedout' && !specific) return done('An error message appeared, though it did not mention signing in.');
     return done('An error message appeared.');
+  }
+
+  if (state === 'scenario') {
+    if (stuck) problems.push(problem('Loading never stops', 'The page still looked like it was loading.', 'Show this response, or say what is wrong with it.'));
+    const usual = new Set(base.overflow.map((o) => o.element));
+    judgeOverflow(base, { ...now, overflow: now.overflow.filter((o) => !usual.has(o.element)) }, problems);
+    return done('The page coped with this response.');
   }
 
   judgeOverflow(base, now, problems);

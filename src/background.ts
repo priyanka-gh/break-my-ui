@@ -1,12 +1,17 @@
 import { evaluate, keepsReloading, skipReason } from './shared/evaluate.ts';
 import { NO_RULES, type DesignRules } from './shared/design.ts';
 import {
-  allowKey, CONFIG_KEY, designKey, DROP_KEY, runKey, savedKey, stateInfo, STATES,
-  type Message, type ModeId, type PageConfig, type Run, type Snapshot, type SavedStorage, type StateId, type StateResult,
+  allowKey, CONFIG_KEY, designKey, DROP_KEY, runKey, savedKey, scenariosKey, stateInfo, STATES,
+  type Message, type ModeId, type PageConfig, type Run, type Scenario, type Snapshot, type SavedStorage, type StateId, type StateResult,
 } from './shared/types.ts';
 
 class Stopped extends Error {}
 class KeepsReloading extends Error {}
+class Frozen extends Error {
+  constructor() { super('The page stopped responding. Close this tab, open the page again and make sure it still works normally.'); }
+}
+
+declare const PAGE_LIMIT_MS: number;
 
 const newToken = () => `${Date.now()}-${crypto.randomUUID()}`;
 
@@ -28,7 +33,11 @@ const ready = (async () => {
 })();
 
 async function inPage<A extends unknown[], R>(tabId: number, func: (...args: A) => R, ...args: A): Promise<Awaited<R>> {
-  const [frame] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', injectImmediately: true, func, args });
+  let timer: ReturnType<typeof setTimeout>;
+  // A page stuck in an endless loop never answers.
+  const limit = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Frozen()), PAGE_LIMIT_MS); });
+  const answer = chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', injectImmediately: true, func, args });
+  const [frame] = await Promise.race([answer, limit]).finally(() => clearTimeout(timer));
   return frame!.result as Awaited<R>;
 }
 
@@ -61,7 +70,7 @@ async function persist<T>(step: () => Promise<T>): Promise<T> {
     try {
       return await step();
     } catch (error) {
-      if (attempt === 8) throw error;
+      if (attempt === 8 || error instanceof Frozen) throw error;
       await wait(250);
     }
   }
@@ -126,7 +135,8 @@ async function settle(tabId: number): Promise<Snapshot> {
     try {
       const snap = await inPage(tabId, () => window.__breakMyUI!.settle());
       if (snap) return snap;
-    } catch {
+    } catch (error) {
+      if (error instanceof Frozen) throw error;
       // The page navigated while we were watching it: look at where it landed.
     }
     await wait(500);
@@ -155,20 +165,26 @@ const designRules = async (origin: string): Promise<DesignRules> => {
   return { ...NO_RULES, ...((await chrome.storage.local.get(key))[key] as DesignRules | undefined) };
 };
 
+const scenariosFor = async (origin: string, path: string): Promise<Scenario[]> => {
+  const key = scenariosKey(origin);
+  return (((await chrome.storage.local.get(key))[key] as Scenario[] | undefined) ?? []).filter((s) => s.path === path);
+};
+
 async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
   if (active.has(tabId)) return;
   const control = { stopped: false };
   active.set(tabId, control);
 
   const run: Run = {
-    status: 'running', origin: '', path: '', step: 0, total: STATES.length, current: 'Loading the normal page', message: '',
+    status: 'running', origin: '', path: '', search: '', step: 0, total: STATES.length, current: 'Loading the normal page', message: '',
     screenshotsMissing: false, calls: [], targets: [], longKeys: [], baseIndicators: 0, results: [], blocked: [],
   };
   const save = () => chrome.storage.session.set({ [runKey(tabId)]: run });
   const guard = () => { if (control.stopped) throw new Stopped(); };
 
+  let frozen = false;
   try {
-    const place = await inPage(tabId, () => ({ origin: location.origin, path: location.pathname }));
+    const place = await inPage(tabId, () => ({ origin: location.origin, path: location.pathname, search: location.search }));
     Object.assign(run, place);
     await save();
     const allowWrites = await allowedWrites(run.origin);
@@ -204,9 +220,13 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
     run.screenshotsMissing = !run.baselineShot;
 
     // One call at a time, or the first failure on the page hides all the others.
-    const plan: { state: StateId; name: string; targets: string[] }[] = [];
+    const plan: { state: StateId; name: string; targets: string[]; scenario?: Scenario }[] = [];
     for (const { id: state, name, mode } of STATES) {
       if (!modes.includes(mode)) continue;
+      if (state === 'scenario') {
+        for (const s of await scenariosFor(run.origin, run.path)) if (run.targets.includes(s.call)) plan.push({ state, name: s.name, targets: [s.call], scenario: s });
+        continue;
+      }
       if (mode === 'input' && !base.forms) continue;
       if (mode !== 'data') {
         plan.push({ state, name, targets: [] });
@@ -223,18 +243,19 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
     if (modes.includes('data') && run.targets.length > MAX_CALLS) notes.push( `This page makes ${run.targets.length} calls. Only the first ${MAX_CALLS} were tested one by one; pick a call above to test another.`);
     run.message = notes.join(' ');
 
-    for (const { state, name, targets } of plan) {
+    for (const { state, name, targets, scenario } of plan) {
       guard();
       run.step++;
       run.current = targets.length === 1 && run.targets.length > 1 ? `${name}, ${new URL(targets[0]!).pathname}` : name;
       await save();
-      const id = `${state} ${targets.join(' ')}`;
+      const id = `${state} ${scenario?.id ?? targets.join(' ')}`;
+      const own = scenario && { name, scenario };
       const reason = skipReason(state, base, targets);
       if (reason) {
-        run.results.push({ id, state, targets, status: 'skipped', problems: [], errors: [], note: reason });
+        run.results.push({ id, state, ...own, targets, status: 'skipped', problems: [], errors: [], note: reason });
         continue;
       }
-      const current = config(state, targets);
+      const current = { ...config(state, targets), scenario };
       await load(tabId, current);
       const snap = await settle(tabId).catch((error) => {
         if (error instanceof KeepsReloading) return null;
@@ -242,11 +263,11 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
       });
       guard();
       if (!snap) {
-        run.results.push({ id, targets, ...keepsReloading(state) });
+        run.results.push({ id, ...own, targets, ...keepsReloading(state) });
         await calm(tabId, current);
         continue;
       }
-      const result: StateResult = { id, targets, ...evaluate(state, base, snap), screenshot: await screenshot(tabId) };
+      const result: StateResult = { id, ...own, targets, ...evaluate(state, base, snap, scenario ? scenario.status >= 400 : undefined), screenshot: await screenshot(tabId) };
       run.results.push(result);
       // What a form tried to send is a finding, not a call to consider allowing.
       run.blocked = [...new Set([...run.blocked, ...snap.blocked])];
@@ -254,10 +275,12 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
     }
     run.status = 'done';
   } catch (error) {
+    frozen = error instanceof Frozen;
     run.status = error instanceof Stopped ? 'stopped' : 'failed';
     run.message = error instanceof Stopped ? 'You stopped this run.' : error instanceof Error ? error.message : String(error);
   } finally {
-    await reset(tabId).catch(() => {
+    // A frozen page cannot be reset, and trying would only wait again.
+    if (!frozen) await reset(tabId).catch(() => {
       run.message = `${run.message} The page could not be put back to normal. Click Reset on the page before you use it.`.trim();
     });
     await save();
@@ -270,11 +293,11 @@ async function reset(tabId: number) {
   await forgetSaved(tabId);
 }
 
-async function apply(tabId: number, state: StateId, targets: string[], longKeys: string[], baseIndicators: number) {
+async function apply(tabId: number, state: StateId, targets: string[], longKeys: string[], baseIndicators: number, scenario?: Scenario) {
   if (active.has(tabId)) return;
   const origin = await inPage(tabId, () => location.origin);
   await saveStorage(tabId);
-  await load(tabId, { token: newToken(), state, targets, longKeys, baseIndicators, allowWrites: await allowedWrites(origin), design: await designRules(origin) });
+  await load(tabId, { token: newToken(), state, targets, longKeys, baseIndicators, scenario, allowWrites: await allowedWrites(origin), design: await designRules(origin) });
 }
 
 async function register(pattern: string) {
@@ -293,7 +316,7 @@ async function handle(message: Message) {
       if (control) control.stopped = true;
       return;
     }
-    case 'apply': return apply(message.tabId, message.state, message.targets, message.longKeys, message.baseIndicators);
+    case 'apply': return apply(message.tabId, message.state, message.targets, message.longKeys, message.baseIndicators, message.scenario);
     case 'reset': return active.has(message.tabId) ? undefined : reset(message.tabId);
     case 'register': return register(message.pattern);
   }

@@ -58,3 +58,5 @@ summary { cursor: pointer; margin-bottom: 8px; }
 fieldset { border: 0; display: grid; gap: 8px; min-width: 0; }
 legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
 .check { display: flex; gap: 8px; align-items: start; overflow-wrap: anywhere; }
+.code { font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

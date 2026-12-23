@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { distance, lookalikes, nearSizes, offScale, pixelList, splitList } from '../src/shared/design.ts';
+import { checkDraft, readIdeas } from '../src/shared/scenarios.ts';
 import { evaluate, isLoadingLine, skipReason } from '../src/shared/evaluate.ts';
 import { emptyLists, lengthen, longVersion, shapeOf, visibleTextKeys } from '../src/shared/mutate.ts';
 import { translate } from '../src/page/language.ts';
@@ -136,4 +137,22 @@ test('spacing and sizes flag only strays', () => {
   assert.deepEqual(offScale([{ value: 16, uses: 9 }, { value: 13, uses: 1 }]), [13]);
   assert.equal(offScale([{ value: 15, uses: 5 }, { value: 13, uses: 5 }]), null);
   assert.deepEqual(nearSizes([{ value: 14, uses: 9 }, { value: 14.4, uses: 1 }, { value: 16, uses: 2 }]), [{ value: 14.4, like: 14 }]);
+});
+
+test('AI replies are read with or without text around them', () => {
+  const item = { name: 'One', status: 200, delay: 0, body: { a: [1] } };
+  assert.equal(readIdeas(JSON.stringify([item])).length, 1);
+  assert.equal(readIdeas(`Sure [here]:\n\`\`\`json\n${JSON.stringify([item, { ...item, name: 'Two' }])}\n\`\`\`\nMore [notes].`).length, 2);
+  // Unsupported ones are dropped, the rest are kept.
+  assert.equal(readIdeas(JSON.stringify([item, { ...item, status: 999 }])).length, 1);
+  assert.throws(() => readIdeas('I cannot help with that.'), /No scenarios/);
+});
+
+test('drafts are checked before they are saved', () => {
+  const good = { name: 'A', status: 200, delay: 0, body: '{}' };
+  assert.equal(checkDraft(good), '');
+  assert.match(checkDraft({ ...good, body: '{' }), /not valid JSON/);
+  assert.match(checkDraft({ ...good, delay: 60 }), /delay/);
+  assert.match(checkDraft({ ...good, delay: NaN }), /delay/);
+  assert.match(checkDraft({ ...good, name: ' ' }), /name/);
 });

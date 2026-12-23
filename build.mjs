@@ -24,7 +24,7 @@ const options = {
   format: 'iife',
   target: 'chrome116',
   jsx: 'automatic',
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', PAGE_LIMIT_MS: test ? '20000' : '75000' },
   logLevel: 'info',
 };
 

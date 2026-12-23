@@ -9,7 +9,7 @@ import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Findings, ty
 
 declare global {
   interface Window {
-    __breakMyUI?: { token: string; config: PageConfig | null; peek(): Snapshot; settle(): Promise<Snapshot>; copyDatabases(token: string): Promise<string[]>; colourVariables(): string[] };
+    __breakMyUI?: { token: string; config: PageConfig | null; peek(): Snapshot; settle(): Promise<Snapshot>; copyDatabases(token: string): Promise<string[]>; colourVariables(): string[]; body(key: string): string };
   }
 }
 
@@ -94,6 +94,8 @@ function install() {
   const FAILED = JSON.stringify({ error: failure?.text, message: 'Simulated by BreakMyUI' });
   const BLOCKED = JSON.stringify({ error: 'Blocked by BreakMyUI while test data is on' });
 
+  const written = config?.scenario;
+
   const realFetch = window.fetch;
   window.fetch = async function (input: RequestInfo | URL, init?: RequestInit) {
     const request = input instanceof Request ? input : null;
@@ -118,6 +120,10 @@ function install() {
       }
       const state = stateFor(method, key);
       if (state && failure) return fake(failure.status, failure.text, FAILED);
+      if (state === 'scenario' && written) {
+        await wait(written.delay * 1000);
+        return fake(written.status, '', written.body);
+      }
       if (state === 'slow') {
         const signal = init?.signal ?? request?.signal;
         await new Promise<void>((resolve, reject) => {
@@ -198,6 +204,10 @@ function install() {
     const state = stateFor(method, key);
     start();
     if (state && failure) return later(() => { fakeXhr(this, failure.status, failure.text, FAILED); finish(); });
+    if (state === 'scenario' && written) {
+      const answer = () => { fakeXhr(this, written.status, '', written.body); finish(); };
+      return info.async ? void setTimeout(answer, written.delay * 1000) : answer();
+    }
 
     let ended = false;
     const end = () => { if (!ended) { ended = true; finish(); } };
@@ -415,6 +425,14 @@ function install() {
     }
   }
 
+  function spilling() {
+    if (!document.body) return [];
+    if (config?.state === 'long') return listOverflow(findOverflow(textWith(LONG_WORD), visible));
+    // A scenario can hold any text, so compare all of it with the normal page.
+    if (config?.state === 'baseline' || config?.state === 'scenario') return listOverflow(findOverflow(textWith('').filter((t) => t.data.trim() && t.parentElement && !inDevtools(t.parentElement)), visible));
+    return strained;
+  }
+
   function peek(): Snapshot {
     const lines = readLines();
     const text = lines.join('\n');
@@ -433,7 +451,7 @@ function install() {
       indicators: countIndicators(lines),
       alertVisible,
       scrollsSideways: !!root && root.scrollWidth > root.clientWidth + 1,
-      overflow: config?.state === 'long' && document.body ? listOverflow(findOverflow(textWith(LONG_WORD), visible)) : strained,
+      overflow: spilling(),
       errors: [...new Set(errors)],
       calls: [...calls.values()],
       longKeys: [...new Set([...bodies.values()].flatMap((b) => visibleTextKeys(b, text)))],
@@ -491,7 +509,7 @@ function install() {
     const bar = document.createElement('div');
     bar.setAttribute('role', 'status');
     const label = document.createElement('span');
-    label.textContent = `Test data is on: ${stateInfo(config.state).name}`;
+    label.textContent = `Test data is on: ${config.scenario?.name ?? stateInfo(config.state).name}`;
     const reset = document.createElement('button');
     reset.textContent = 'Reset';
     reset.addEventListener('click', () => {
@@ -506,7 +524,7 @@ function install() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showBanner, { once: true });
   else showBanner();
 
-  Object.defineProperty(window, '__breakMyUI', { value: { token: config?.token ?? '', config, peek, settle, copyDatabases, colourVariables } });
+  Object.defineProperty(window, '__breakMyUI', { value: { token: config?.token ?? '', config, peek, settle, copyDatabases, colourVariables, body: (key: string) => (bodies.has(key) ? JSON.stringify(bodies.get(key), null, 2) : '') } });
 }
 
 if (!window.__breakMyUI) install();
