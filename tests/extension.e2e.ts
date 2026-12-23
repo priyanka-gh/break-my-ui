@@ -27,7 +27,7 @@ const test = base.extend<{ context: BrowserContext; panelFor: (path: string) => 
   },
 });
 
-type Mode = 'Data' | 'Language' | 'Access' | 'Input';
+type Mode = 'Data' | 'Language' | 'Access' | 'Input' | 'Design';
 const choose = async (panel: Page, modes: Mode[]) => {
   const group = panel.getByRole('group', { name: 'What to test' });
   await group.waitFor();
@@ -256,6 +256,20 @@ test('finds the planted keyboard and label bugs', async ({ panelFor }) => {
   await expect(panel.getByText('cannot say what these do: <button class="icon">. Add')).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Images have no description' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Placeholder used as a label' })).toBeVisible();
+  // The boxes are in the report's picture too.
+  const red = await panel.evaluate(async () => {
+    const run = Object.values(await chrome.storage.session.get(null)).find((v) => (v as { results?: unknown }).results) as { results: { state: string; screenshot: string }[] };
+    const image = new Image();
+    image.src = run.results.find((r) => r.state === 'keyboard')!.screenshot;
+    await image.decode();
+    const ctx = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d')!;
+    ctx.drawImage(image, 0, 0);
+    const d = ctx.getImageData(0, 0, image.width, image.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i]! > 140 && d[i + 1]! < 80 && d[i + 2]! < 80) n++;
+    return n;
+  });
+  expect(red).toBeGreaterThan(300);
   // A replay draws the path on the page.
   await panel.getByRole('button', { name: 'Back to report' }).click();
   await panel.getByRole('button', { name: 'Replay Keyboard' }).click();
@@ -269,4 +283,30 @@ test('reports nothing on the fixed Access page', async ({ panelFor }) => {
   await runAll(app, panel, ['Access']);
   await expect(panel.getByRole('region', { name: 'Report' })).not.toContainText('Problem');
   await expect(panel.getByRole('heading', { level: 2 })).toHaveText('0 problems in 2 checks');
+});
+
+test('finds stray design values, then follows approved ones', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/design');
+  await runAll(app, panel, ['Design']);
+  await expect(panel.getByText('#787878 (like #777777)')).toBeVisible();
+  await expect(panel.getByText('except: 13px (used 1×)')).toBeVisible();
+  await expect(panel.getByText('14.4px (close to 14px)')).toBeVisible();
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText('0 problems in 3 checks, 3 to look at');
+
+  await panel.bringToFront();
+  await panel.getByText('Your design system').click();
+  await panel.getByRole('button', { name: 'Use colours from CSS variables' }).click();
+  await expect(panel.getByRole('textbox', { name: 'Colours' })).toHaveValue('#1c2430, #f3f5f8, #777777, #ffffff');
+  await panel.getByRole('textbox', { name: 'Spacing' }).fill('16px, 24px, 40px, 13px');
+  await panel.screenshot({ path: 'test-results/panel-design.png', fullPage: true });
+  await panel.getByRole('button', { name: 'Break this page' }).click();
+  await app.bringToFront();
+  await expect(panel.getByText('1 of 5 colours are not on your list: #787878 (closest #777777).')).toBeVisible({ timeout: 30_000 });
+  await expect(panel.getByText('Padding and gaps follow one scale.')).toBeVisible();
+});
+
+test('reports nothing on the consistent design page', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/design-fixed');
+  await runAll(app, panel, ['Design']);
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText('0 problems in 3 checks');
 });

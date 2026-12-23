@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { DesignRulesForm } from './DesignRulesForm.tsx';
 import { fixPrompt } from '../shared/prompt.ts';
 import { allowKey, MODES, stateInfo, STATES, type ModeId, type Run, type StateId, type StateResult } from '../shared/types.ts';
 import { send, useTab, type Page } from './useTab.ts';
@@ -59,7 +60,7 @@ export function App() {
         <Detail run={report} result={detail} onBack={() => setOpen(null)} onReplay={() => replay(detail)} />
       ) : (
         <>
-          <Start key={page.origin + page.path} page={page} canTry={!config} modes={modes} onModes={setModes} onRun={start} onTry={(state, targets) => show(state, { targets, longKeys: page.snap.longKeys, baseIndicators: page.snap.indicators })} />
+          <Start key={page.origin + page.path} page={page} tabId={tabId} canTry={!config} modes={modes} onModes={setModes} onRun={start} onTry={(state, targets) => show(state, { targets, longKeys: page.snap.longKeys, baseIndicators: page.snap.indicators })} />
           {report && <Report run={report} onOpen={setOpen} onReplay={replay} />}
         </>
       )}
@@ -114,8 +115,9 @@ function Blocked({ page, tabId, attempt, refresh }: { page: Page; tabId: number;
   );
 }
 
-function Start({ page, canTry, modes, onModes, onRun, onTry }: {
+function Start({ page, tabId, canTry, modes, onModes, onRun, onTry }: {
   page: Extract<Page, { kind: 'ready' }>;
+  tabId: number;
   canTry: boolean;
   modes: ModeId[];
   onModes: (modes: ModeId[]) => void;
@@ -138,6 +140,7 @@ function Start({ page, canTry, modes, onModes, onRun, onTry }: {
         ))}
       </div>
       {modes.includes('input') && <p>Input fills in forms and presses their buttons. Everything they try to send is blocked.</p>}
+      {modes.includes('design') && <DesignRulesForm key={page.origin} origin={page.origin} tabId={tabId} />}
       {calls.length > 0 && modes.includes('data') && (
         <label className="field">
           <span>API calls to change</span>

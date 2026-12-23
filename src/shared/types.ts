@@ -1,7 +1,9 @@
-export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden' | 'translated' | 'rtl' | 'language' | 'emptyform' | 'odd' | 'double' | 'keyboard' | 'names';
+import type { DesignRules } from './design.ts';
 
-export type ModeId = 'data' | 'language' | 'access' | 'input';
-export const MODES: { id: ModeId; name: string }[] = [{ id: 'data', name: 'Data' }, { id: 'language', name: 'Language' }, { id: 'access', name: 'Access' }, { id: 'input', name: 'Input' }];
+export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden' | 'translated' | 'rtl' | 'language' | 'emptyform' | 'odd' | 'double' | 'keyboard' | 'names' | 'colours' | 'spacing' | 'type';
+
+export type ModeId = 'data' | 'language' | 'access' | 'input' | 'design';
+export const MODES: { id: ModeId; name: string }[] = [{ id: 'data', name: 'Data' }, { id: 'language', name: 'Language' }, { id: 'access', name: 'Access' }, { id: 'input', name: 'Input' }, { id: 'design', name: 'Design' }];
 
 export const STATES: { id: StateId; mode: ModeId; name: string; change: string }[] = [
   { id: 'empty', mode: 'data', name: 'Empty', change: 'Every list in the response was empty' },
@@ -18,6 +20,9 @@ export const STATES: { id: StateId; mode: ModeId; name: string; change: string }
   { id: 'emptyform', mode: 'input', name: 'Empty form', change: 'Each form was submitted with nothing filled in' },
   { id: 'odd', mode: 'input', name: 'Unusual text', change: 'Forms were filled with emoji, Arabic, HTML, very long words and extreme dates and numbers' },
   { id: 'double', mode: 'input', name: 'Double submit', change: 'Each form was filled in normally and its button was clicked twice' },
+  { id: 'colours', mode: 'design', name: 'Colours', change: 'Text, background and border colours were compared' },
+  { id: 'spacing', mode: 'design', name: 'Spacing', change: 'Padding and gaps were compared' },
+  { id: 'type', mode: 'design', name: 'Type', change: 'Fonts and text sizes were compared' },
 ];
 
 /** States that work by making calls fail. */
@@ -46,6 +51,7 @@ export interface PageConfig {
   allowWrites: string[];
   /** Loading indicators on the normal page, so permanent ones are ignored. */
   baseIndicators: number;
+  design: DesignRules;
 }
 
 export interface Call {
@@ -170,4 +176,5 @@ export interface SavedStorage {
 
 export const runKey = (tabId: number) => `run:${tabId}`;
 export const savedKey = (tabId: number) => `saved:${tabId}`;
+export const designKey = (origin: string) => `design:${origin}`;
 export const allowKey = (origin: string) => `allow:${origin}`;

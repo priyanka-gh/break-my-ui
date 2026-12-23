@@ -26,8 +26,11 @@ http://localhost:4173/fixed is the same page with the bugs fixed. It should repo
 | Language | Longer translation, Right to left, Other language |
 | Access | Keyboard, Labels |
 | Input (off by default) | Empty form, Unusual text, Double submit |
+| Design (off by default) | Colours, Spacing, Type |
 
 Language checks work on any page, even one with no API calls. Names and other API data are left as they are.
+
+Design compares the page with your approved values if you enter them. Without them it looks only for likely mistakes, such as two greys that look the same. It checks padding and gaps, but not margins.
 
 Input fills in up to 3 visible forms and presses their submit buttons. From the first keystroke, everything that would send data is blocked: `fetch`, `XMLHttpRequest`, `sendBeacon`, WebSocket messages and ordinary form submissions, including calls you have allowed for the other modes. GET requests still go out.
 
@@ -39,6 +42,7 @@ Input fills in up to 3 visible forms and presses their submit buttons. From the 
 | `src/page/databases.ts` | Gives the app temporary copies of its IndexedDB databases during a test |
 | `src/page/language.ts` | Lengthens the page's text, flips it to right to left, asks for another language |
 | `src/page/access.ts` | Walks the page by keyboard and checks names for screen readers |
+| `src/page/design.ts` | Compares colours, spacing and type |
 | `src/page/forms.ts` | Fills in and submits forms |
 | `src/background.ts` | Loads the normal page, then each state in turn, and takes screenshots |
 | `src/shared/evaluate.ts` | The rules that decide what counts as a problem |

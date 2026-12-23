@@ -21,7 +21,7 @@ p { color: var(--quiet); overflow-wrap: anywhere; }
 section { display: grid; gap: 12px; min-width: 0; }
 .place { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-button, select { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; }
+button, select, .field input, textarea { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; }
 button { font-weight: 600; cursor: pointer; justify-self: start; }
 button:hover { background: var(--wash); }
 button.small { font-weight: 500; padding: 4px 10px; }
@@ -29,7 +29,8 @@ button.primary { justify-self: stretch; padding: 10px; background: var(--ink); c
 button.primary:hover { opacity: 0.88; }
 button.back { border: 0; padding: 0; background: none; text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-select { width: 100%; }
+select, .field input, textarea { width: 100%; }
+.rules { display: grid; gap: 12px; }
 
 .field { display: grid; gap: 6px; }
 .field > span { color: var(--quiet); }

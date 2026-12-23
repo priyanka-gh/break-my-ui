@@ -192,13 +192,22 @@ const Toolbar = ({ broken }: { broken?: boolean }) => (
   </div>
 );
 
+/** The broken one has a stray value for every Design check. */
+const Cards = ({ broken }: { broken?: boolean }) => (
+  <div className={broken ? 'cards broken-design' : 'cards'}>
+    <h1>Plans</h1>
+    {['Basic', 'Team', 'Company'].map((name) => <div key={name} className="plan"><strong>{name}</strong><p>Billed every month.</p></div>)}
+  </div>
+);
+
 // A write on page load, to prove that BreakMyUI blocks it during a run.
-if (!['/static', '/lang', '/lang-fixed', '/form', '/form-fixed', '/form-classic', '/access', '/access-fixed'].includes(location.pathname)) void fetch('/api/visits', { method: 'POST' });
+if (!['/static', '/lang', '/lang-fixed', '/form', '/form-fixed', '/form-classic', '/access', '/access-fixed', '/design', '/design-fixed'].includes(location.pathname)) void fetch('/api/visits', { method: 'POST' });
 
 const pages: Record<string, React.ReactNode> = { '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
   '/session': <Session onExpired={() => { location.href = '/signin'; }} />, '/signin': <h1>Please sign in</h1>,
   '/loop': <Session onExpired={() => { location.href = '/loop?again'; }} />, '/db': <DatabaseOrders />,
   '/lang': <Settings broken />, '/lang-fixed': <Settings />,
   '/form': <MessageForm broken />, '/form-fixed': <MessageForm />, '/form-classic': <ClassicForm />,
-  '/access': <Toolbar broken />, '/access-fixed': <Toolbar />, '/static': <h1>No API calls here</h1> };
+  '/access': <Toolbar broken />, '/access-fixed': <Toolbar />,
+  '/design': <Cards broken />, '/design-fixed': <Cards />, '/static': <h1>No API calls here</h1> };
 createRoot(document.getElementById('root')!).render(pages[location.pathname] ?? <BrokenOrders />);

@@ -3,12 +3,13 @@ import { isLoadingLine } from '../shared/evaluate.ts';
 import { askForOtherLanguage, findOverflow, flipPage, lengthenPage, pageText } from './language.ts';
 import { findForms, typedHtmlRan, useForms } from './forms.ts';
 import { checkKeyboard, checkNames, watchClicks } from './access.ts';
+import { checkColours, checkSpacing, checkType, colourVariables } from './design.ts';
 import { copyDatabases, dropCopies, useCopies } from './databases.ts';
 import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Findings, type Flip, type FormResult, type Overflow, type PageConfig, type Snapshot, type StateId } from '../shared/types.ts';
 
 declare global {
   interface Window {
-    __breakMyUI?: { token: string; config: PageConfig | null; peek(): Snapshot; settle(): Promise<Snapshot>; copyDatabases(token: string): Promise<string[]> };
+    __breakMyUI?: { token: string; config: PageConfig | null; peek(): Snapshot; settle(): Promise<Snapshot>; copyDatabases(token: string): Promise<string[]>; colourVariables(): string[] };
   }
 }
 
@@ -373,7 +374,7 @@ function install() {
   }
 
   const usesForms = !!config && config.state !== 'baseline' && stateInfo(config.state).mode === 'input';
-  const inspects = config?.state === 'keyboard' || config?.state === 'names';
+  const inspects = !!config && config.state !== 'baseline' && ['access', 'design'].includes(stateInfo(config.state).mode);
   let findings: Findings | null = null;
   let flip: Flip | null = null;
   let strained: Overflow[] = [];
@@ -391,6 +392,9 @@ function install() {
     }
     if (config?.state === 'keyboard') findings = checkKeyboard({ visible, ignored: inDevtools, describe });
     if (config?.state === 'names') findings = checkNames({ visible, ignored: inDevtools, describe });
+    if (config?.state === 'colours') findings = checkColours({ visible, ignored: inDevtools }, config.design);
+    if (config?.state === 'spacing') findings = checkSpacing({ visible, ignored: inDevtools }, config.design);
+    if (config?.state === 'type') findings = checkType({ visible, ignored: inDevtools }, config.design);
     if (usesForms) {
       lockPage();
       formResults = await useForms(config!.state as StateId, { visible, ignored: inDevtools, describe, lines: readLines, wait, sent, alerts });
@@ -464,6 +468,9 @@ function install() {
   /** Waits until the page has reacted, then describes it. */
   async function settle(): Promise<Snapshot> {
     await (changed ?? quiet());
+    // Give the last change time to be painted, so that it is in the screenshot. A hidden tab never paints.
+    if (changed) await Promise.race([new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))), wait(300)]);
+    if (changed) await wait(50);
     return peek();
   }
 
@@ -499,7 +506,7 @@ function install() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showBanner, { once: true });
   else showBanner();
 
-  Object.defineProperty(window, '__breakMyUI', { value: { token: config?.token ?? '', config, peek, settle, copyDatabases } });
+  Object.defineProperty(window, '__breakMyUI', { value: { token: config?.token ?? '', config, peek, settle, copyDatabases, colourVariables } });
 }
 
 if (!window.__breakMyUI) install();

@@ -1,6 +1,7 @@
 import { evaluate, keepsReloading, skipReason } from './shared/evaluate.ts';
+import { NO_RULES, type DesignRules } from './shared/design.ts';
 import {
-  allowKey, CONFIG_KEY, DROP_KEY, runKey, savedKey, stateInfo, STATES,
+  allowKey, CONFIG_KEY, designKey, DROP_KEY, runKey, savedKey, stateInfo, STATES,
   type Message, type ModeId, type PageConfig, type Run, type Snapshot, type SavedStorage, type StateId, type StateResult,
 } from './shared/types.ts';
 
@@ -149,6 +150,11 @@ const allowedWrites = async (origin: string): Promise<string[]> => {
   return ((await chrome.storage.local.get(key))[key] as string[] | undefined) ?? [];
 };
 
+const designRules = async (origin: string): Promise<DesignRules> => {
+  const key = designKey(origin);
+  return { ...NO_RULES, ...((await chrome.storage.local.get(key))[key] as DesignRules | undefined) };
+};
+
 async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
   if (active.has(tabId)) return;
   const control = { stopped: false };
@@ -166,8 +172,9 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
     Object.assign(run, place);
     await save();
     const allowWrites = await allowedWrites(run.origin);
+    const design = await designRules(run.origin);
     const config = (state: PageConfig['state'], targets: string[]): PageConfig => ({
-      token: newToken(), state, targets, longKeys: run.longKeys, allowWrites, baseIndicators: run.baseIndicators,
+      token: newToken(), state, targets, longKeys: run.longKeys, allowWrites, design, baseIndicators: run.baseIndicators,
     });
 
     await saveStorage(tabId);
@@ -267,7 +274,7 @@ async function apply(tabId: number, state: StateId, targets: string[], longKeys:
   if (active.has(tabId)) return;
   const origin = await inPage(tabId, () => location.origin);
   await saveStorage(tabId);
-  await load(tabId, { token: newToken(), state, targets, longKeys, baseIndicators, allowWrites: await allowedWrites(origin) });
+  await load(tabId, { token: newToken(), state, targets, longKeys, baseIndicators, allowWrites: await allowedWrites(origin), design: await designRules(origin) });
 }
 
 async function register(pattern: string) {

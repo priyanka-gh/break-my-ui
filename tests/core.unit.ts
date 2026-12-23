@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { distance, lookalikes, nearSizes, offScale, pixelList, splitList } from '../src/shared/design.ts';
 import { evaluate, isLoadingLine, skipReason } from '../src/shared/evaluate.ts';
 import { emptyLists, lengthen, longVersion, shapeOf, visibleTextKeys } from '../src/shared/mutate.ts';
 import { translate } from '../src/page/language.ts';
@@ -117,4 +118,22 @@ test('form results are judged by what was sent and explained', () => {
   assert.equal(run('double', { sent: true, repeated: ['POST http://localhost/api'] }).status, 'problem');
   assert.equal(run('double', { sent: true }).status, 'passed');
   assert.equal(run('double', {}).status, 'skipped');
+});
+
+test('design lists accept the ways people write them', () => {
+  assert.deepEqual(splitList('#fff, rgb(1, 2, 3)\nred'), ['#fff', 'rgb(1, 2, 3)', 'red']);
+  assert.deepEqual(pixelList('4px, 1.5rem, 8'), [4, 24, 8]);
+});
+
+test('only colours people cannot tell apart are duplicates', () => {
+  assert.equal(lookalikes([{ value: [119, 119, 119], uses: 9 }, { value: [120, 120, 120], uses: 1 }]).length, 1);
+  // A pale tint beside white is a normal design choice.
+  assert.equal(lookalikes([{ value: [255, 255, 255], uses: 9 }, { value: [248, 250, 252], uses: 3 }]).length, 0);
+  assert.equal(distance([10, 20, 30], [10, 20, 30]), 0);
+});
+
+test('spacing and sizes flag only strays', () => {
+  assert.deepEqual(offScale([{ value: 16, uses: 9 }, { value: 13, uses: 1 }]), [13]);
+  assert.equal(offScale([{ value: 15, uses: 5 }, { value: 13, uses: 5 }]), null);
+  assert.deepEqual(nearSizes([{ value: 14, uses: 9 }, { value: 14.4, uses: 1 }, { value: 16, uses: 2 }]), [{ value: 14.4, like: 14 }]);
 });
