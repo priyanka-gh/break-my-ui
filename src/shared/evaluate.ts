@@ -52,6 +52,11 @@ export function evaluate(state: StateId, base: Snapshot, now: Snapshot): Verdict
     return { state, status, problems, errors, note };
   };
 
+  if (now.findings) {
+    if (now.findings.skip) return { state, status: 'skipped', problems, errors: [], note: now.findings.note };
+    problems.push(...now.findings.found);
+    return done(now.findings.note);
+  }
   if (stateInfo(state).mode === 'input') {
     if (base.lines.length && !now.lines.length) {
       problems.push(problem('Page goes blank', 'Everything on the page disappeared after the form was used.', 'Keep the page visible whatever is typed.'));

@@ -8,7 +8,7 @@ import type { Run, Snapshot } from '../src/shared/types.ts';
 
 const key = 'http://localhost/api/orders';
 const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
-  path: '/orders', lines: ['Orders', '5 orders', 'Asha Rao'], uiLines: ['Orders', 'Add order', 'Sign out'], flip: null, forms: 0, formResults: [], typedHtmlRan: false, indicators: 0, alertVisible: false, scrollsSideways: false,
+  path: '/orders', lines: ['Orders', '5 orders', 'Asha Rao'], uiLines: ['Orders', 'Add order', 'Sign out'], flip: null, forms: 0, formResults: [], typedHtmlRan: false, findings: null, indicators: 0, alertVisible: false, scrollsSideways: false,
   overflow: [], errors: [], calls: [{ key, method: 'GET', status: 200, hasItems: true, shape: {} }], longKeys: ['customer'], blocked: [], hits: 1, ...over,
 });
 

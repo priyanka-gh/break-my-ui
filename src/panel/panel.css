@@ -33,7 +33,7 @@ select { width: 100%; }
 
 .field { display: grid; gap: 6px; }
 .field > span { color: var(--quiet); }
-.modes { display: flex; gap: 16px; }
+.modes { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 button:disabled { opacity: 0.45; cursor: default; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .notice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; background: var(--wash); border-radius: 6px; }

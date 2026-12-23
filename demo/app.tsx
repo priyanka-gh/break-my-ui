@@ -179,12 +179,26 @@ const ClassicForm = () => (
   </form>
 );
 
+const PHOTO = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='60'%3E%3Crect width='80' height='60' fill='%23c9d6cf'/%3E%3C/svg%3E";
+/** The broken one has a bug for every Access check. */
+const Toolbar = ({ broken }: { broken?: boolean }) => (
+  <div className={broken ? 'access-broken' : 'access-fixed'}>
+    <h1>Photo</h1>
+    <img src={PHOTO} alt={broken ? undefined : 'A pale green square'} />
+    <p><button className="plain">Rotate</button> <button className="icon" aria-label={broken ? undefined : 'Delete'}><svg width="16" height="16" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" /></svg></button></p>
+    {broken ? <div className="fake" onClick={() => {}}>Share</div> : <button onClick={() => {}}>Share</button>}
+    <p><label>Notes <textarea onKeyDown={(e) => { if (broken && e.key === 'Tab') e.preventDefault(); }} /></label></p>
+    <p>{broken ? <input placeholder="Search photos" /> : <label>Search photos <input /></label>}</p>
+  </div>
+);
+
 // A write on page load, to prove that BreakMyUI blocks it during a run.
-if (!['/static', '/lang', '/lang-fixed', '/form', '/form-fixed', '/form-classic'].includes(location.pathname)) void fetch('/api/visits', { method: 'POST' });
+if (!['/static', '/lang', '/lang-fixed', '/form', '/form-fixed', '/form-classic', '/access', '/access-fixed'].includes(location.pathname)) void fetch('/api/visits', { method: 'POST' });
 
 const pages: Record<string, React.ReactNode> = { '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
   '/session': <Session onExpired={() => { location.href = '/signin'; }} />, '/signin': <h1>Please sign in</h1>,
   '/loop': <Session onExpired={() => { location.href = '/loop?again'; }} />, '/db': <DatabaseOrders />,
   '/lang': <Settings broken />, '/lang-fixed': <Settings />,
-  '/form': <MessageForm broken />, '/form-fixed': <MessageForm />, '/form-classic': <ClassicForm />, '/static': <h1>No API calls here</h1> };
+  '/form': <MessageForm broken />, '/form-fixed': <MessageForm />, '/form-classic': <ClassicForm />,
+  '/access': <Toolbar broken />, '/access-fixed': <Toolbar />, '/static': <h1>No API calls here</h1> };
 createRoot(document.getElementById('root')!).render(pages[location.pathname] ?? <BrokenOrders />);

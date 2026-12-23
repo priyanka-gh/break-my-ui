@@ -2,8 +2,9 @@ import { emptyLists, hasItems, lengthen, LONG_WORD, shapeOf, visibleTextKeys } f
 import { isLoadingLine } from '../shared/evaluate.ts';
 import { askForOtherLanguage, findOverflow, flipPage, lengthenPage, pageText } from './language.ts';
 import { findForms, typedHtmlRan, useForms } from './forms.ts';
+import { checkKeyboard, checkNames, watchClicks } from './access.ts';
 import { copyDatabases, dropCopies, useCopies } from './databases.ts';
-import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Flip, type FormResult, type Overflow, type PageConfig, type Snapshot, type StateId } from '../shared/types.ts';
+import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Findings, type Flip, type FormResult, type Overflow, type PageConfig, type Snapshot, type StateId } from '../shared/types.ts';
 
 declare global {
   interface Window {
@@ -25,6 +26,7 @@ function install() {
     // Storage is blocked or damaged: only observe.
   }
 
+  if (config?.state === 'keyboard') watchClicks();
   try {
     if (config) useCopies(config.token);
     if (config?.state === 'language') askForOtherLanguage();
@@ -371,6 +373,8 @@ function install() {
   }
 
   const usesForms = !!config && config.state !== 'baseline' && stateInfo(config.state).mode === 'input';
+  const inspects = config?.state === 'keyboard' || config?.state === 'names';
+  let findings: Findings | null = null;
   let flip: Flip | null = null;
   let strained: Overflow[] = [];
   let formResults: FormResult[] = [];
@@ -385,6 +389,8 @@ function install() {
       flip = await flipPage(nodes, describe, wait);
       if (!flip?.already) strained = listOverflow(findOverflow(nodes, visible), before);
     }
+    if (config?.state === 'keyboard') findings = checkKeyboard({ visible, ignored: inDevtools, describe });
+    if (config?.state === 'names') findings = checkNames({ visible, ignored: inDevtools, describe });
     if (usesForms) {
       lockPage();
       formResults = await useForms(config!.state as StateId, { visible, ignored: inDevtools, describe, lines: readLines, wait, sent, alerts });
@@ -419,6 +425,7 @@ function install() {
       forms: document.body ? findForms(visible, inDevtools).length : 0,
       formResults,
       typedHtmlRan: typedHtmlRan(),
+      findings,
       indicators: countIndicators(lines),
       alertVisible,
       scrollsSideways: !!root && root.scrollWidth > root.clientWidth + 1,
@@ -452,7 +459,7 @@ function install() {
   }
 
   // Runs by itself, so that replays change the page too.
-  const changed = usesForms || config?.state === 'rtl' || config?.state === 'translated' ? quiet().then(transform) : null;
+  const changed = inspects || usesForms || config?.state === 'rtl' || config?.state === 'translated' ? quiet().then(transform) : null;
 
   /** Waits until the page has reacted, then describes it. */
   async function settle(): Promise<Snapshot> {

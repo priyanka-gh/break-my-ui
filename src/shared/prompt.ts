@@ -3,7 +3,7 @@ import { stateInfo, type Run, type StateResult } from './types.ts';
 export function fixPrompt(run: Run, result: StateResult): string {
   const calls = run.calls.filter((c) => result.targets.includes(c.key));
   const out = [
-    `The page ${run.path} breaks when ${{ data: 'its data is unusual', language: 'its language changes', input: 'its forms are used in unexpected ways' }[stateInfo(result.state).mode]}. Find the cause in this codebase and fix it.`,
+    `The page ${run.path} breaks when ${{ data: 'its data is unusual', language: 'its language changes', access: 'people use a keyboard or a screen reader', input: 'its forms are used in unexpected ways' }[stateInfo(result.state).mode]}. Find the cause in this codebase and fix it.`,
     '',
     `What was tested: ${stateInfo(result.state).change}.`,
     '',

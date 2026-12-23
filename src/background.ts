@@ -186,7 +186,7 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
       const reason = base.calls.length
         ? 'The API calls on this page are already failing. Get the normal page working, then try again.'
         : 'This page made no JSON GET calls from the browser. Data loaded on the server or through GraphQL is not supported yet.';
-      if (modes.length === 1) {
+      if (modes.every((m) => m === 'data')) {
         run.status = 'nocalls';
         run.message = reason;
         return;

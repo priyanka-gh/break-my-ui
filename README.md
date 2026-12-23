@@ -24,6 +24,7 @@ http://localhost:4173/fixed is the same page with the bugs fixed. It should repo
 | --- | --- |
 | Data | Empty, Error, Slow, Long text, Logged out, No permission |
 | Language | Longer translation, Right to left, Other language |
+| Access | Keyboard, Labels |
 | Input (off by default) | Empty form, Unusual text, Double submit |
 
 Language checks work on any page, even one with no API calls. Names and other API data are left as they are.
@@ -37,6 +38,7 @@ Input fills in up to 3 visible forms and presses their submit buttons. From the 
 | `src/page/main.ts` | Runs before the app. Wraps `fetch` and `XMLHttpRequest`, changes GET responses, watches the page |
 | `src/page/databases.ts` | Gives the app temporary copies of its IndexedDB databases during a test |
 | `src/page/language.ts` | Lengthens the page's text, flips it to right to left, asks for another language |
+| `src/page/access.ts` | Walks the page by keyboard and checks names for screen readers |
 | `src/page/forms.ts` | Fills in and submits forms |
 | `src/background.ts` | Loads the normal page, then each state in turn, and takes screenshots |
 | `src/shared/evaluate.ts` | The rules that decide what counts as a problem |
@@ -63,6 +65,7 @@ Reports are kept until the tab or browser closes. Nothing is sent anywhere.
 - Other language works only if the app follows the browser's language. Apps that read it from the URL or an account are skipped.
 - Input tests only forms that are visible when the page loads, not ones in a dialog. Forms inside web components or iframes are not found.
 - Requests sent by web workers or service workers are not blocked.
+- Access finds common keyboard and label problems. It is not a full accessibility audit: it does not check contrast, headings or live announcements, and it cannot see inside iframes or web components.
 - Longer translation does not change placeholders, or text drawn in images or SVG.
 - "Check this" means the rules were unsure. Expect some false alarms on real apps.
 

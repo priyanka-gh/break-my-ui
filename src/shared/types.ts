@@ -1,7 +1,7 @@
-export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden' | 'translated' | 'rtl' | 'language' | 'emptyform' | 'odd' | 'double';
+export type StateId = 'empty' | 'error' | 'slow' | 'long' | 'loggedout' | 'forbidden' | 'translated' | 'rtl' | 'language' | 'emptyform' | 'odd' | 'double' | 'keyboard' | 'names';
 
-export type ModeId = 'data' | 'language' | 'input';
-export const MODES: { id: ModeId; name: string }[] = [{ id: 'data', name: 'Data' }, { id: 'language', name: 'Language' }, { id: 'input', name: 'Input' }];
+export type ModeId = 'data' | 'language' | 'access' | 'input';
+export const MODES: { id: ModeId; name: string }[] = [{ id: 'data', name: 'Data' }, { id: 'language', name: 'Language' }, { id: 'access', name: 'Access' }, { id: 'input', name: 'Input' }];
 
 export const STATES: { id: StateId; mode: ModeId; name: string; change: string }[] = [
   { id: 'empty', mode: 'data', name: 'Empty', change: 'Every list in the response was empty' },
@@ -13,6 +13,8 @@ export const STATES: { id: StateId; mode: ModeId; name: string; change: string }
   { id: 'translated', mode: 'language', name: 'Longer translation', change: 'Interface text was made 30% to 80% longer, as many translations are' },
   { id: 'rtl', mode: 'language', name: 'Right to left', change: 'The page was set to right to left, as for Arabic or Hebrew' },
   { id: 'language', mode: 'language', name: 'Other language', change: 'The browser asked for the page in another language' },
+  { id: 'keyboard', mode: 'access', name: 'Keyboard', change: 'The page was used with the Tab key only' },
+  { id: 'names', mode: 'access', name: 'Labels', change: 'Every control and image was read as a screen reader would read it' },
   { id: 'emptyform', mode: 'input', name: 'Empty form', change: 'Each form was submitted with nothing filled in' },
   { id: 'odd', mode: 'input', name: 'Unusual text', change: 'Forms were filled with emoji, Arabic, HTML, very long words and extreme dates and numbers' },
   { id: 'double', mode: 'input', name: 'Double submit', change: 'Each form was filled in normally and its button was clicked twice' },
@@ -69,6 +71,13 @@ export interface Flip {
   offscreen: string[];
 }
 
+/** For checks that inspect the page as it is. */
+export interface Findings {
+  found: Problem[];
+  note: string;
+  skip?: boolean;
+}
+
 /** What one form did when it was submitted. */
 export interface FormResult {
   form: string;
@@ -91,6 +100,7 @@ export interface Snapshot {
   forms: number;
   formResults: FormResult[];
   typedHtmlRan: boolean;
+  findings: Findings | null;
   indicators: number;
   alertVisible: boolean;
   scrollsSideways: boolean;

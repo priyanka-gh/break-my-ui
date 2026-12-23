@@ -12,7 +12,7 @@ const named = (run: Run, r: StateResult) => (run.targets.length > 1 && r.targets
 export function App() {
   const { tabId, page, run, refresh } = useTab();
   const [failure, setFailure] = useState('');
-  const [modes, setModes] = useState<ModeId[]>(['data', 'language']);
+  const [modes, setModes] = useState<ModeId[]>(['data', 'language', 'access']);
   const [open, setOpen] = useState<string | null>(null);
 
   const attempt = async (task: () => Promise<unknown>) => {
@@ -132,7 +132,7 @@ function Start({ page, canTry, modes, onModes, onRun, onTry }: {
       <div className="modes" role="group" aria-label="What to test">
         {MODES.map((m) => (
           <label key={m.id} className="check">
-            <input type="checkbox" checked={modes.includes(m.id)} onChange={(e) => onModes(MODES.map((x) => x.id).filter((id) => (id === m.id ? e.target.checked : modes.includes(id))))} />
+            <input type="checkbox" name={m.name} checked={modes.includes(m.id)} onChange={(e) => onModes(MODES.map((x) => x.id).filter((id) => (id === m.id ? e.target.checked : modes.includes(id))))} />
             {m.name}
           </label>
         ))}
