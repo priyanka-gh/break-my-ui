@@ -37,5 +37,13 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/priyanka-gh/break-my-ui.git"
+  },
+  "homepage": "https://github.com/priyanka-gh/break-my-ui#readme",
+  "bugs": {
+    "url": "https://github.com/priyanka-gh/break-my-ui/issues"
   }
 }
