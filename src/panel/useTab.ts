@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { runKey, type Message, type PageConfig, type Run, type Snapshot } from '../shared/types.ts';
+import { routeOf, runKey, type Message, type PageConfig, type Run, type Snapshot } from '../shared/types.ts';
 
 export type Page =
   | { kind: 'loading' }
@@ -24,10 +24,12 @@ async function readPage(tabId: number): Promise<Page> {
       world: 'MAIN',
       func: () => {
         const page = window.__breakMyUI;
-        return page ? { snap: page.peek(), config: page.config, origin: location.origin, path: location.pathname } : null;
+        return page ? { snap: page.peek(), config: page.config, url: location.href } : null;
       },
     });
-    return frame?.result ? { kind: 'ready', ...frame.result } : { kind: 'reload' };
+    if (!frame?.result) return { kind: 'reload' };
+    const { snap, config, url: at } = frame.result;
+    return { kind: 'ready', snap, config, origin: new URL(at).origin, path: routeOf(new URL(at)) };
   } catch {
     return { kind: 'unsupported' };
   }

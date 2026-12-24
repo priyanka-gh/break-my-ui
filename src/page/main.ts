@@ -5,7 +5,7 @@ import { findForms, typedHtmlRan, useForms } from './forms.ts';
 import { checkKeyboard, checkNames, watchClicks } from './access.ts';
 import { checkColours, checkSpacing, checkType, colourVariables } from './design.ts';
 import { copyDatabases, dropCopies, useCopies } from './databases.ts';
-import { CONFIG_KEY, DROP_KEY, FAILURES, stateInfo, type Call, type Findings, type Flip, type FormResult, type Overflow, type PageConfig, type Snapshot, type StateId } from '../shared/types.ts';
+import { CONFIG_KEY, DROP_KEY, FAILURES, routeOf, stateInfo, type Call, type Findings, type Flip, type FormResult, type Overflow, type PageConfig, type Snapshot, type StateId } from '../shared/types.ts';
 
 declare global {
   interface Window {
@@ -45,6 +45,7 @@ function install() {
   let hits = 0;
   let pending = 0;
   let firstHitAt = 0;
+  let lastHitAt = 0;
   let lastChange = performance.now();
 
   const seen = new Set<string>();
@@ -74,7 +75,8 @@ function install() {
   const stateFor = (method: string, key: string) => {
     if (!config || config.state === 'baseline' || method !== 'GET' || !config.targets.includes(key)) return null;
     hits++;
-    firstHitAt ||= performance.now();
+    lastHitAt = performance.now();
+    firstHitAt ||= lastHitAt;
     return config.state;
   };
   const change = (json: unknown) => {
@@ -329,7 +331,7 @@ function install() {
     return cls ? `<${el.localName} class="${cls}">` : `<${el.localName}>`;
   };
   // Developer panels are not part of the page a user sees.
-  const DEVTOOLS = '.tsqd-parent-container, .TanStackRouterDevtools, nextjs-portal, vite-error-overlay';
+  const DEVTOOLS = '.tsqd-parent-container, .TanStackRouterDevtools, nextjs-portal, vite-error-overlay, div:has(> .devtools-selector-pin-box)';
   const inDevtools = (el: Element) => !!el.closest(DEVTOOLS);
   const linesOf = (el: HTMLElement | null) => (el?.innerText ?? '').split(/[\n\t]+/).map((l) => l.trim()).filter(Boolean);
   const readLines = () => {
@@ -400,7 +402,7 @@ function install() {
       flip = await flipPage(nodes, describe, wait);
       if (!flip?.already) strained = listOverflow(findOverflow(nodes, visible), before);
     }
-    if (config?.state === 'keyboard') findings = checkKeyboard({ visible, ignored: inDevtools, describe });
+    if (config?.state === 'keyboard') findings = await checkKeyboard({ visible, ignored: inDevtools, describe });
     if (config?.state === 'names') findings = checkNames({ visible, ignored: inDevtools, describe });
     if (config?.state === 'colours') findings = checkColours({ visible, ignored: inDevtools }, config.design);
     if (config?.state === 'spacing') findings = checkSpacing({ visible, ignored: inDevtools }, config.design);
@@ -425,6 +427,18 @@ function install() {
     }
   }
 
+  function widest(width: number) {
+    let found: Element | null = null;
+    let edge = 0;
+    for (const el of document.body.querySelectorAll('*')) {
+      const r = el.getBoundingClientRect();
+      // Only what sticks out at the end of a line makes a page scroll.
+      const past = getComputedStyle(document.documentElement).direction === 'rtl' ? -r.left : r.right - width;
+      if (past > edge + 1 && visible(el) && !inDevtools(el)) { edge = past; found = el; }
+    }
+    return found ? describe(found) : '';
+  }
+
   function spilling() {
     if (!document.body) return [];
     if (config?.state === 'long') return listOverflow(findOverflow(textWith(LONG_WORD), visible));
@@ -438,9 +452,10 @@ function install() {
     const text = lines.join('\n');
     const isData = dataTest();
     const root = document.scrollingElement;
+    const sideways = !!root && root.scrollWidth > root.clientWidth + 1;
     const alertVisible = [...document.querySelectorAll<HTMLElement>('[role="alert"]')].some((el) => visible(el) && el.innerText.trim());
     return {
-      path: location.pathname,
+      path: routeOf(location),
       lines,
       uiLines: lines.filter((l) => /\p{L}{2}/u.test(l) && !isData(l)),
       flip,
@@ -450,7 +465,9 @@ function install() {
       findings,
       indicators: countIndicators(lines),
       alertVisible,
-      scrollsSideways: !!root && root.scrollWidth > root.clientWidth + 1,
+      scrollsSideways: sideways,
+      widest: sideways ? widest(root!.clientWidth) : '',
+      sinceHit: lastHitAt ? performance.now() - lastHitAt : 0,
       overflow: spilling(),
       errors: [...new Set(errors)],
       calls: [...calls.values()],

@@ -6,6 +6,10 @@ const FOCUSABLE = 'a[href], area[href], button, input, select, textarea, summary
 const TEXT_FIELD = 'textarea, [contenteditable], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="range"], [type="color"], [type="file"])';
 const FOCUS_CLASS = 'breakmyui-focus';
 
+/** How long scripts get to react to focus. */
+const REACT_MS = 120;
+const MAX_SLOW_LOOKS = 40;
+
 interface Tools {
   visible: (el: Element) => boolean;
   ignored: (el: Element) => boolean;
@@ -111,13 +115,52 @@ function showsFocus(el: HTMLElement): boolean {
   return changed;
 }
 
+/**
+ * Some libraries draw focus with a script instead of CSS, a moment later. This
+ * is slow, so elements of the same kind in the same kind of place share a result.
+ */
+async function drawnByScript(els: HTMLElement[], describe: Tools['describe']): Promise<Set<Element>> {
+  const shown = new Set<Element>();
+  const kinds = new Map<string, HTMLElement[]>();
+  for (const el of els) {
+    const kind = describe(el) + (el.parentElement ? describe(el.parentElement) : '');
+    kinds.set(kind, [...(kinds.get(kind) ?? []), el]);
+  }
+  const wait = () => new Promise((r) => setTimeout(r, REACT_MS));
+  const real = Element.prototype.matches;
+  let current: Element | null = null;
+  // Scripts ask this, and it is false while another window has the keyboard.
+  Element.prototype.matches = function (this: Element, selector: string) {
+    return this === current && /^:focus(-visible)?$/.test(selector.trim()) ? true : real.call(this, selector);
+  } as typeof real;
+  try {
+    for (const group of [...kinds.values()].slice(0, MAX_SLOW_LOOKS)) {
+      const el = group[0]!;
+      if (!el.isConnected) continue;
+      const state = () => el.className + el.innerHTML + el.style.cssText + lookOf(el);
+      const before = state();
+      current = el;
+      el.focus({ preventScroll: true });
+      if (!document.hasFocus()) for (const type of ['focus', 'focusin']) el.dispatchEvent(new FocusEvent(type, { bubbles: type === 'focusin' }));
+      await wait();
+      if (state() !== before) group.forEach((x) => shown.add(x));
+      current = null;
+      el.blur();
+      if (!document.hasFocus()) for (const type of ['blur', 'focusout']) el.dispatchEvent(new FocusEvent(type, { bubbles: type === 'focusout' }));
+    }
+  } finally {
+    Element.prototype.matches = real;
+  }
+  return shown;
+}
+
 const list = (els: Element[], describe: Tools['describe']) => {
   const names = [...new Set(els.map(describe))];
   return names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
 };
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export function checkKeyboard(tools: Tools): Findings {
+export async function checkKeyboard(tools: Tools): Promise<Findings> {
   const { visible, ignored, describe } = tools;
   const found: Problem[] = [];
   const stops = tabStops(tools);
@@ -125,7 +168,7 @@ export function checkKeyboard(tools: Tools): Findings {
 
   const stuck: Element[] = [];
   const hidden: Element[] = [];
-  const unseen: Element[] = [];
+  let unseen: HTMLElement[] = [];
   for (const el of stops) {
     if (!el.isConnected) continue;
     if (el.closest('[aria-hidden="true"]')) hidden.push(el);
@@ -139,6 +182,12 @@ export function checkKeyboard(tools: Tools): Findings {
     (document.activeElement as HTMLElement | null)?.blur?.();
     // The text cursor already shows which field is active.
     if (!el.matches(TEXT_FIELD) && !showsFocus(el)) unseen.push(el);
+  }
+
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  if (unseen.length) {
+    const shown = await drawnByScript(unseen, describe);
+    unseen = unseen.filter((el) => !shown.has(el));
   }
 
   const mouseOnly = [...document.body.querySelectorAll('*')].filter((el) =>

@@ -125,6 +125,10 @@ export interface Snapshot {
   indicators: number;
   alertVisible: boolean;
   scrollsSideways: boolean;
+  /** The element that sticks out furthest, when the page scrolls sideways. */
+  widest: string;
+  /** Milliseconds since a target call was last changed. */
+  sinceHit: number;
   overflow: Overflow[];
   errors: string[];
   calls: Call[];
@@ -162,7 +166,8 @@ export interface Run {
   status: 'running' | 'done' | 'stopped' | 'failed' | 'nocalls';
   origin: string;
   path: string;
-  search: string;
+  /** The full address. */
+  url: string;
   step: number;
   total: number;
   current: string;
@@ -192,6 +197,9 @@ export interface SavedStorage {
   local: Record<string, string>;
   session: Record<string, string>;
 }
+
+/** The part of an address that says which page it is. Some apps keep that after a #. */
+export const routeOf = (url: { pathname: string; hash: string }) => url.pathname + (/^#!?\//.test(url.hash) ? url.hash.split('?')[0] : '');
 
 export const runKey = (tabId: number) => `run:${tabId}`;
 export const savedKey = (tabId: number) => `saved:${tabId}`;

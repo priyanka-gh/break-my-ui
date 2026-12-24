@@ -384,3 +384,21 @@ test('a page that freezes ends the run', async ({ panelFor }) => {
   await runAll(app, panel, ['Data']);
   await expect(panel.getByText('The page stopped responding.')).toBeVisible();
 });
+
+test('returns to the right page in apps that route with #', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/hash#/orders');
+  await runAll(app, panel, ['Data', 'Access']);
+  await expect(panel.getByText('The page sent the user to /hash#/signin.')).toBeVisible();
+  // These run after the redirect, so they fail if the page stays on the sign-in route.
+  await expect(panel.locator('li[data-status="passed"]').filter({ hasText: 'No permission' })).toBeVisible();
+  await expect(app.getByRole('heading', { name: 'Hash orders' })).toBeVisible();
+  expect(app.url()).toBe(`${site}/hash#/orders`);
+});
+
+test('waits for apps that retry before showing an error', async ({ panelFor }) => {
+  const { app, panel } = await panelFor('/retry');
+  await runAll(app, panel);
+  for (const name of ['Error', 'Logged out', 'No permission']) {
+    await expect(panel.locator('li[data-status="passed"]').filter({ has: panel.getByRole('heading', { name, exact: true }) })).toBeVisible();
+  }
+});

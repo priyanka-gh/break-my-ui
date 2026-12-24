@@ -8,13 +8,18 @@ const q = (value: unknown) => JSON.stringify(value);
 
 const HELPERS = `
 const LONG_WORD = ${q(LONG_WORD)};
-const LOADING = /^(loading|fetching|updating|refreshing|please wait)\\b|\\b(loading|fetching|updating|refreshing)\\s*(\\.{2,}|…)?$/i;
+const LOADING = /^(loading|downloading|fetching|updating|refreshing|retrieving|searching|please wait)\\b|\\b(loading|downloading|fetching|updating|refreshing|retrieving|searching)\\s*(\\.{2,}|…)?$/i;
 const RAW_DETAILS = /^\\s*[{[]\\s*["{[].{60,}|"stack"\\s*:|\\bat \\S+ \\(?(https?|webpack|file):\\/\\//;
 const ERROR = /error|fail|wrong|could ?n[o']t|couldn’t|unable|try again|retry|problem|unavailable|sorry|can[’']?t|cannot|offline/i;
+const ONE_WORD = /^\\W*(error|failed|failure|oops|offline|unavailable|forbidden|unauthori[sz]ed|empty|none|nothing)\\b/i;
 const SIGN_IN = /sign(ed)? ?(in|out)|log(ged)? ?(in|out)|session|expired|unauthori[sz]ed/i;
 const NO_ACCESS = /permission|access|allowed|authori[sz]ed|forbidden|denied|admin/i;
 
 type Json = any;
+const routeOf = (address: string) => {
+  const url = new URL(address);
+  return url.pathname + (/^#!?\\//.test(url.hash) ? url.hash.split('?')[0] : '');
+};
 const plain = (line: string) => line.replace(/\\d+([.,]\\d+)*/g, '#').trim().toLowerCase();
 const isLoading = (line: string) => line.length <= 40 && LOADING.test(line);
 const linesOf = async (page: Page) => (await page.locator('body').innerText()).split(/[\\n\\t]+/).map((l) => l.trim()).filter(Boolean);
@@ -57,7 +62,7 @@ const lengthen = (v: Json, keys: string[], key = ''): Json => {
 /** Text a person would read as a message, that the normal page does not have. */
 async function newMessages(page: Page, normal: string[]) {
   const known = new Set(normal.map(plain));
-  return (await linesOf(page)).filter((l) => !known.has(plain(l)) && !isLoading(l) && l.split(/\\s+/).filter((w) => /\\p{L}/u.test(w)).length >= 2);
+  return (await linesOf(page)).filter((l) => !known.has(plain(l)) && !isLoading(l) && (ONE_WORD.test(l) || l.split(/\\s+/).filter((w) => /\\p{L}/u.test(w)).length >= 2));
 }
 async function explains(page: Page, normal: string[], words: RegExp) {
   if (await page.locator('[role="alert"]:visible').filter({ hasText: /\\S/ }).count()) return true;
@@ -142,7 +147,7 @@ function body(run: Run, r: StateResult): string[] {
         `  await expect(page.getByText(LONG_WORD).first()).toBeAttached();`,
         "  expect(await overflowing(page), 'long text should stay inside its container').toEqual([]);", sound];
     case 'loggedout':
-      return failing(401, FAILURES.loggedout!.text, 'new RegExp(`${ERROR.source}|${SIGN_IN.source}`, "i")', 'new URL(page.url()).pathname !== new URL(PAGE).pathname || ');
+      return failing(401, FAILURES.loggedout!.text, 'new RegExp(`${ERROR.source}|${SIGN_IN.source}`, "i")', 'routeOf(page.url()) !== routeOf(PAGE) || ');
     case 'forbidden':
       return failing(403, FAILURES.forbidden!.text, 'new RegExp(`${ERROR.source}|${NO_ACCESS.source}`, "i")');
     default:
@@ -176,7 +181,7 @@ export function playwrightTests(run: Run): string {
     '// The app must be running. If the page needs an account, set storageState in your Playwright config.',
     "import { expect, test, type Page, type Route } from '@playwright/test';",
     '',
-    `const PAGE = ${q(run.origin + run.path + run.search)};`,
+    `const PAGE = ${q(run.url)};`,
     HELPERS,
     tests.join('\n\n'),
     '',

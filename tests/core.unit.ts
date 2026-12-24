@@ -10,7 +10,7 @@ import type { Run, Snapshot } from '../src/shared/types.ts';
 
 const key = 'http://localhost/api/orders';
 const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
-  path: '/orders', lines: ['Orders', '5 orders', 'Asha Rao'], uiLines: ['Orders', 'Add order', 'Sign out'], flip: null, forms: 0, formResults: [], typedHtmlRan: false, findings: null, indicators: 0, alertVisible: false, scrollsSideways: false,
+  path: '/orders', lines: ['Orders', '5 orders', 'Asha Rao'], uiLines: ['Orders', 'Add order', 'Sign out'], flip: null, forms: 0, formResults: [], typedHtmlRan: false, findings: null, widest: '', sinceHit: 0, indicators: 0, alertVisible: false, scrollsSideways: false,
   overflow: [], errors: [], calls: [{ key, method: 'GET', status: 200, hasItems: true, shape: {} }], longKeys: ['customer'], blocked: [], hits: 1, ...over,
 });
 
@@ -155,4 +155,9 @@ test('drafts are checked before they are saved', () => {
   assert.match(checkDraft({ ...good, delay: 60 }), /delay/);
   assert.match(checkDraft({ ...good, delay: NaN }), /delay/);
   assert.match(checkDraft({ ...good, name: ' ' }), /name/);
+});
+
+test('short messages and other loading words are understood', () => {
+  assert.ok(isLoadingLine('Popular tags are downloading...'));
+  assert.ok(!isLoadingLine('Downloading music is legal in some countries'));
 });

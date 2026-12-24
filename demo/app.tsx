@@ -180,13 +180,19 @@ const ClassicForm = () => (
 );
 
 const PHOTO = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='60'%3E%3Crect width='80' height='60' fill='%23c9d6cf'/%3E%3C/svg%3E";
+/** Shows focus with a script, as Material UI does. */
+function ScriptedFocus() {
+  const [focused, setFocused] = useState(false);
+  return <button className="scripted" onFocus={(e) => { if (e.target.matches(':focus-visible')) setTimeout(setFocused, 40, true); }} onBlur={() => setFocused(false)}>Crop{focused && <i className="ring" />}</button>;
+}
+
 /** The broken one has a bug for every Access check. */
 const Toolbar = ({ broken }: { broken?: boolean }) => (
   <div className={broken ? 'access-broken' : 'access-fixed'}>
     <h1>Photo</h1>
     <img src={PHOTO} alt={broken ? undefined : 'A pale green square'} />
     <p><button className="plain">Rotate</button> <button className="icon" aria-label={broken ? undefined : 'Delete'}><svg width="16" height="16" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" /></svg></button></p>
-    {broken ? <div className="fake" onClick={() => {}}>Share</div> : <button onClick={() => {}}>Share</button>}
+    {broken ? <div className="fake" onClick={() => {}}>Share</div> : <><button onClick={() => {}}>Share</button> <ScriptedFocus /></>}
     <p><label>Notes <textarea onKeyDown={(e) => { if (broken && e.key === 'Tab') e.preventDefault(); }} /></label></p>
     <p>{broken ? <input placeholder="Search photos" /> : <label>Search photos <input /></label>}</p>
   </div>
@@ -203,6 +209,41 @@ const Cards = ({ broken }: { broken?: boolean }) => (
 // A write on page load, to prove that BreakMyUI blocks it during a run.
 if (!['/static', '/lang', '/lang-fixed', '/form', '/form-fixed', '/form-classic', '/access', '/access-fixed', '/design', '/design-fixed'].includes(location.pathname)) void fetch('/api/visits', { method: 'POST' });
 
+/** Keeps its route after the #, like many older apps. */
+function HashApp() {
+  const [route, setRoute] = useState(location.hash);
+  const [text, setText] = useState('Loading...');
+  useEffect(() => {
+    const follow = () => setRoute(location.hash);
+    addEventListener('hashchange', follow);
+    if (!location.hash) location.hash = '#/orders';
+    void fetch('/api/orders').then(async (r) => {
+      if (r.status === 401) location.hash = '#/signin';
+      else if (!r.ok) setText('Could not load orders. Try again.');
+      else setText(`Orders for ${(await r.json()).orders.map((o: { customer: string }) => o.customer).join(', ') || 'nobody yet'}`);
+    });
+    return () => removeEventListener('hashchange', follow);
+  }, []);
+  return route === '#/signin' ? <h1>Sign in</h1> : <><h1>Hash orders</h1><p>{text}</p></>;
+}
+
+/** Retries quietly, then shows a message that soon goes away again. */
+function RetryingOrders() {
+  const [names, setNames] = useState<string[]>([]);
+  const [toast, setToast] = useState('');
+  useEffect(() => {
+    const load = async (attempt: number) => {
+      const r = await fetch('/api/orders');
+      if (r.ok) return setNames((await r.json()).orders.map((o: { customer: string }) => o.customer));
+      if (attempt < 2) return void setTimeout(load, 1500 * (attempt + 1), attempt + 1);
+      setToast('Error :(');
+      setTimeout(setToast, 2500, '');
+    };
+    void load(0);
+  }, []);
+  return <><h1>Retrying orders</h1>{toast && <p>{toast}</p>}<ul>{names.map((n) => <li key={n}>{n}</li>)}</ul></>;
+}
+
 /** Never finishes when there are no orders. */
 function FreezingOrders() {
   const [count, setCount] = useState(0);
@@ -215,7 +256,7 @@ function FreezingOrders() {
   return <h1>Orders: {count}</h1>;
 }
 
-const pages: Record<string, React.ReactNode> = { '/freeze': <FreezingOrders />, '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
+const pages: Record<string, React.ReactNode> = { '/freeze': <FreezingOrders />, '/hash': <HashApp />, '/retry': <RetryingOrders />, '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
   '/session': <Session onExpired={() => { location.href = '/signin'; }} />, '/signin': <h1>Please sign in</h1>,
   '/loop': <Session onExpired={() => { location.href = '/loop?again'; }} />, '/db': <DatabaseOrders />,
   '/lang': <Settings broken />, '/lang-fixed': <Settings />,

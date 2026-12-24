@@ -1,7 +1,7 @@
 import { evaluate, keepsReloading, skipReason } from './shared/evaluate.ts';
 import { NO_RULES, type DesignRules } from './shared/design.ts';
 import {
-  allowKey, CONFIG_KEY, designKey, DROP_KEY, runKey, savedKey, scenariosKey, stateInfo, STATES,
+  allowKey, CONFIG_KEY, designKey, DROP_KEY, FAILURES, routeOf, runKey, savedKey, scenariosKey, stateInfo, STATES,
   type Message, type ModeId, type PageConfig, type Run, type Scenario, type Snapshot, type SavedStorage, type StateId, type StateResult,
 } from './shared/types.ts';
 
@@ -14,6 +14,9 @@ class Frozen extends Error {
 declare const PAGE_LIMIT_MS: number;
 
 const newToken = () => `${Date.now()}-${crypto.randomUUID()}`;
+
+/** Longer than the longest usual pause between retries, which is 4 seconds. */
+const RETRY_GAP_MS = 5000;
 
 /** Keeps runs on pages with many calls to a sensible length. */
 const MAX_CALLS = 5;
@@ -109,9 +112,9 @@ async function restart(tabId: number, config: PageConfig | null) {
     // The page is about to go: stop it saving test data on its way out.
     Storage.prototype.setItem = Storage.prototype.removeItem = Storage.prototype.clear = () => {};
     // A test may have redirected, so always go back to the page being tested.
-    const back = original && original.origin === location.origin && original.url !== location.href ? new URL(original.url) : null;
-    if (back && back.pathname + back.search !== location.pathname + location.search) location.replace(back.href);
-    else location.reload();
+    // Setting the address first also covers apps that keep their route after a #.
+    if (original && original.origin === location.origin && original.url !== location.href) History.prototype.replaceState.call(history, null, '', original.url);
+    location.reload();
   }, CONFIG_KEY, DROP_KEY, config && JSON.stringify(config), copy));
 }
 
@@ -176,7 +179,7 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
   active.set(tabId, control);
 
   const run: Run = {
-    status: 'running', origin: '', path: '', search: '', step: 0, total: STATES.length, current: 'Loading the normal page', message: '',
+    status: 'running', origin: '', path: '', url: '', step: 0, total: STATES.length, current: 'Loading the normal page', message: '',
     screenshotsMissing: false, calls: [], targets: [], longKeys: [], baseIndicators: 0, results: [], blocked: [],
   };
   const save = () => chrome.storage.session.set({ [runKey(tabId)]: run });
@@ -184,8 +187,8 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
 
   let frozen = false;
   try {
-    const place = await inPage(tabId, () => ({ origin: location.origin, path: location.pathname, search: location.search }));
-    Object.assign(run, place);
+    const url = await inPage(tabId, () => location.href);
+    Object.assign(run, { origin: new URL(url).origin, path: routeOf(new URL(url)), url });
     await save();
     const allowWrites = await allowedWrites(run.origin);
     const design = await designRules(run.origin);
@@ -257,7 +260,7 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
       }
       const current = { ...config(state, targets), scenario };
       await load(tabId, current);
-      const snap = await settle(tabId).catch((error) => {
+      let snap = await settle(tabId).catch((error) => {
         if (error instanceof KeepsReloading) return null;
         throw error;
       });
@@ -267,7 +270,17 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
         await calm(tabId, current);
         continue;
       }
-      const result: StateResult = { id, ...own, targets, ...evaluate(state, base, snap, scenario ? scenario.status >= 400 : undefined), screenshot: await screenshot(tabId) };
+      const failing = scenario ? scenario.status >= 400 : !!FAILURES[state];
+      let verdict = evaluate(state, base, snap, failing);
+      // Data libraries often retry a failed call for several seconds before they
+      // tell the user, and may then show the message only briefly.
+      for (let i = 0; i < 30 && failing && verdict.status !== 'passed' && snap.hits && snap.sinceHit < RETRY_GAP_MS; i++) {
+        await wait(400);
+        guard();
+        snap = await inPage(tabId, () => window.__breakMyUI!.peek()).catch(() => settle(tabId));
+        verdict = evaluate(state, base, snap, failing);
+      }
+      const result: StateResult = { id, ...own, targets, ...verdict, screenshot: await screenshot(tabId) };
       run.results.push(result);
       // What a form tried to send is a finding, not a call to consider allowing.
       run.blocked = [...new Set([...run.blocked, ...snap.blocked])];

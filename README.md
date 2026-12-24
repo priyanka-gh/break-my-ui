@@ -75,6 +75,7 @@ Reports are kept until the tab or browser closes. Nothing is sent anywhere.
 - Other language works only if the app follows the browser's language. Apps that read it from the URL or an account are skipped.
 - Input tests only forms that are visible when the page loads, not ones in a dialog. Forms inside web components or iframes are not found.
 - Requests sent by web workers or service workers are not blocked.
+- Failed calls are watched for up to 5 seconds after the last retry. An app that waits longer before it shows an error is reported as showing none.
 - Access finds common keyboard and label problems. It is not a full accessibility audit: it does not check contrast, headings or live announcements, and it cannot see inside iframes or web components.
 - If a page freezes, the run stops after 75 seconds and the page cannot be reset. Close the tab and open it again. The app's own saved data may still hold test data.
 - Longer translation does not change placeholders, or text drawn in images or SVG.

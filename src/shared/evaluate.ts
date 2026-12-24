@@ -3,7 +3,7 @@ import { FAILURES, stateInfo, type Problem, type Snapshot, type StateId, type St
 export type Verdict = Pick<StateResult, 'state' | 'status' | 'problems' | 'errors' | 'note'>;
 
 const ERROR_WORDS = /error|fail|wrong|could ?n[o']t|couldn’t|unable|try again|retry|problem|unavailable|sorry|can[’']?t|cannot|offline/i;
-const LOADING_LINE = /^(loading|fetching|updating|refreshing|please wait)\b|\b(loading|fetching|updating|refreshing)\s*(\.{2,}|…)?$/i;
+const LOADING_LINE = /^(loading|downloading|fetching|updating|refreshing|retrieving|searching|please wait)\b|\b(loading|downloading|fetching|updating|refreshing|retrieving|searching)\s*(\.{2,}|…)?$/i;
 /** Short status lines only, so prose that mentions loading does not count. */
 export const isLoadingLine = (line: string) => line.length <= 40 && LOADING_LINE.test(line);
 
@@ -13,6 +13,9 @@ const ACCESS_WORDS = /permission|access|allowed|authori[sz]ed|forbidden|denied|a
 /** Error objects or stack traces printed where a person should see a message. */
 const RAW_DETAILS = /^\s*[{[]\s*["{[].{60,}|"stack"\s*:|\bat \S+ \(?(https?|webpack|file):\/\//;
 
+/** Single words that still explain what happened, as in "Error :(". */
+const ONE_WORD = /^\W*(error|failed|failure|oops|offline|unavailable|forbidden|unauthori[sz]ed|empty|none|nothing)\b/i;
+
 const normal = (line: string) => line.replace(/\d+([.,]\d+)*/g, '#').trim().toLowerCase();
 
 /** Lines a person would read as a message, that the normal page does not have. */
@@ -21,7 +24,7 @@ export function newMessages(base: Snapshot, now: Snapshot): string[] {
   return now.lines.filter((line) => {
     if (known.has(normal(line)) || isLoadingLine(line)) return false;
     const words = line.split(/\s+/).filter((w) => /\p{L}/u.test(w));
-    return words.length >= 2 || /[^\u0000-\u024F\s]{4,}/.test(line);
+    return words.length >= 2 || ONE_WORD.test(line) || /[^\u0000-\u024F\s]{4,}/.test(line);
   });
 }
 
@@ -32,6 +35,13 @@ const check = (title: string, detail: string, expected: string): Problem => ({ s
 function looksNormal(base: Snapshot, now: Snapshot) {
   const shown = new Set(now.lines.map(normal));
   return base.lines.every((line) => isLoadingLine(line) || shown.has(normal(line)));
+}
+
+/** True when only a small part of the page depended on the call. */
+function mostlyThere(base: Snapshot, now: Snapshot) {
+  const shown = new Set(now.lines.map(normal));
+  const wanted = base.lines.filter((line) => !isLoadingLine(line));
+  return wanted.filter((line) => shown.has(normal(line))).length >= wanted.length * 0.8;
 }
 
 export function skipReason(state: StateId, base: Snapshot, targets: string[]): string | null {
@@ -59,7 +69,9 @@ export function evaluate(state: StateId, base: Snapshot, now: Snapshot, failing 
   }
   if (stateInfo(state).mode === 'input') {
     if (base.lines.length && !now.lines.length) {
-      problems.push(problem('Page goes blank', 'Everything on the page disappeared after the form was used.', 'Keep the page visible whatever is typed.'));
+      // The request is still unanswered at this point, so the page may well come back.
+      if (now.formResults.some((f) => f.sent)) problems.push(check('Page is blank while sending', 'Everything disappeared as soon as the form was sent, and stayed away while waiting for an answer.', 'Keep the form visible and show that it is being sent.'));
+      else problems.push(problem('Page goes blank', 'Everything on the page disappeared after the form was used.', 'Keep the page visible whatever is typed.'));
       return done();
     }
     const { skip, note } = judgeInput(state, now, problems);
@@ -95,6 +107,7 @@ export function evaluate(state: StateId, base: Snapshot, now: Snapshot, failing 
 
   if (state === 'empty') {
     if (stuck) problems.push(problem('Loading never stops', 'The page still looked like it was loading.', 'Treat an empty list as a finished response.'));
+    else if (!messages.length && mostlyThere(base, now)) problems.push(check('Nothing explains the gap', 'Part of the page was empty, with nothing to say why. The rest looked normal.', 'Say that there are no items, unless this part only adds detail.'));
     else if (!messages.length) problems.push(problem('No message shown', 'The list was empty, with nothing to explain why.', 'Show a short message when there are no items.'));
     return done('A message explained the empty list.');
   }
@@ -131,7 +144,7 @@ function judgeOverflow(base: Snapshot, now: Snapshot, problems: Problem[]) {
   const spills = now.overflow.filter((o) => o.kind === 'overflow');
   const cuts = now.overflow.filter((o) => o.kind === 'cut');
   if (spills.length) problems.push(problem('Text overflows', `Content runs outside ${spills[0]!.element}.`, 'Wrap or shorten long text so it stays inside its container.'));
-  else if (now.scrollsSideways && !base.scrollsSideways) problems.push(problem('Page scrolls sideways', 'Long text made the page wider than the window.', 'Keep long text within the page width.'));
+  else if (now.scrollsSideways && !base.scrollsSideways) problems.push(problem('Page scrolls sideways', `${now.widest || 'Something'} made the page wider than the window.`, 'Keep long text within the page width.'));
   if (cuts.length) problems.push(check('Text is cut off', `Text is clipped by ${cuts[0]!.element} with no ellipsis.`, 'Wrap the text, or show an ellipsis.'));
 }
 
