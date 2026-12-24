@@ -19,6 +19,8 @@ export interface Options {
   login: Login | null;
   parallel: number;
   limitMs: number;
+  /** How to test a call that was left out. */
+  howToPick?: string;
   onProgress: (run: Run) => void;
 }
 
@@ -67,7 +69,7 @@ export async function runPage(browser: Browser, options: Options): Promise<Run> 
   const landed = new URL(first.url);
   const moved = landed.origin !== asked.origin || routeOf(landed) !== routeOf(asked);
   if (moved && !SIGN_IN_PAGE.test(asked.href) && (SIGN_IN_PAGE.test(landed.origin + routeOf(landed)) || landed.hostname.replace(/^www\./, '') !== asked.hostname.replace(/^www\./, ''))) {
-    throw new Stop(`The page sent the browser to ${landed.origin}${routeOf(landed)}. ${login ? 'Your saved login may have expired. Log in again' : 'If it needs you to be logged in, log in first'}:\n  npx breakmyui login ${options.url}`);
+    throw new Stop(`The page sent the browser to ${landed.origin}${routeOf(landed)}. ${login ? 'Your saved login may have expired. Log in again' : 'If it needs you to be logged in, log in first'}.`, true);
   }
   Object.assign(run, { origin: landed.origin, path: routeOf(landed), url: first.url });
 
@@ -84,7 +86,7 @@ export async function runPage(browser: Browser, options: Options): Promise<Run> 
     run.message = noCallsReason(base);
     return run;
   }
-  const { plan, notes } = planChecks(run, base, modes, [], 'use --call to test another');
+  const { plan, notes } = planChecks(run, base, modes, [], options.howToPick ?? 'use --call to test another');
   if (moved) notes.unshift(`The page moved to ${run.path}, so that is what was tested.`);
   if (base.calls.some((c) => c.status === 401) && !login) notes.push(`Some calls were refused because nobody is logged in. To log in: npx breakmyui login ${options.url}`);
   run.message = notes.join(' ');
@@ -121,6 +123,7 @@ export async function runPage(browser: Browser, options: Options): Promise<Run> 
       const at = next++;
       results[at] = await check(plan[at]!);
       run.step++;
+      run.results = results.filter(Boolean);
       options.onProgress(run);
     }
   }));
@@ -128,6 +131,20 @@ export async function runPage(browser: Browser, options: Options): Promise<Run> 
   run.screenshotsMissing = !run.baselineShot;
   run.status = 'done';
   return run;
+}
+
+/** Opens one result in a window, for a person to look at. */
+export async function showLive(browser: Browser, run: Run, result: StateResult, login: Login | null, onClose: () => void) {
+  const script = await readFile(new URL('./page.js', import.meta.url), 'utf8');
+  const context = await openContext(browser, { ...contextOptions(run.origin, login), viewport: null });
+  const settings: PageConfig = {
+    token: `${Date.now()}-${randomUUID()}`, state: result.state, targets: result.targets, longKeys: run.longKeys, allowWrites: [], design: NO_RULES, baseIndicators: run.baseIndicators, isolated: true,
+  };
+  await prepare(context, settings, run.origin, script, login);
+  const page = await openPage(context);
+  page.once('close', onClose);
+  await open(page, run.url);
+  await page.bringToFront();
 }
 
 function explain(error: unknown): never {

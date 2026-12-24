@@ -6,15 +6,19 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs, styleText } from 'node:util';
 import { canExport, playwrightTests } from '../shared/playwright.ts';
 import { MODES, type ModeId, type Run } from '../shared/types.ts';
-import { close, contextOptions, forgetLogin, launch, openContext, openPage, readLogin, saveLogin, Stop } from './browser.ts';
+import { address } from './address.ts';
+import { close, launch, readLogin, Stop } from './browser.ts';
+import { forgetLogin, startLogin } from './login.ts';
 import { headline, html, labelOf, sorted, STATUS_WORD, summary } from './report.ts';
 import { runPage } from './run.ts';
+import { openInBrowser, startServer } from './server.ts';
 
 declare const VERSION: string;
 
 const HELP = `breakmyui ${VERSION}
 Shows how a page breaks when its data is empty, failing, slow or very long.
 
+  npx breakmyui                     Open BreakMyUI in your browser (or: npx breakmyui ui)
   npx breakmyui <address>           Test a page, for example localhost:3000/orders
   npx breakmyui login <address>     Log in once, for pages that need it
   npx breakmyui logout <address>    Delete the saved login
@@ -29,6 +33,8 @@ Options
   --json                Print the results as JSON, for scripts and AI tools
   --parallel <number>   Checks to run at the same time
   --timeout <seconds>   When to treat a page as frozen (default: 75)
+  --port <number>       Port for the browser version (default: 4747)
+  --no-open             Do not open the browser version by itself
   -h, --help            Show this help
   -v, --version         Show the version
 
@@ -36,14 +42,6 @@ Exits with 0 when no problems were found, 1 when there were, and 2 when the page
 
 const color = (style: Parameters<typeof styleText>[0], text: string) => styleText(style, text, { stream: process.stdout });
 const COLORS = { problem: 'red', check: 'yellow', passed: 'green', skipped: 'dim' } as const;
-
-function address(text: string | undefined) {
-  if (!text) throw new Stop('Which page? For example: npx breakmyui localhost:3000/orders');
-  const local = /^(localhost|127\.|\[::1\]|[^/]*:\d+)/.test(text);
-  const full = /^https?:\/\//i.test(text) ? text : `${local ? 'http' : 'https'}://${text}`;
-  if (/^\w+:\/\//.test(text) && !/^https?:/i.test(text) || !URL.canParse(full)) throw new Stop(`This is not a web address: ${text}`);
-  return new URL(full).href;
-}
 
 function number(text: string | undefined, fallback: number, name: string) {
   if (text === undefined) return fallback;
@@ -62,28 +60,30 @@ function modesFrom(text: string | undefined): ModeId[] {
 }
 
 async function login(url: string) {
-  const { origin } = new URL(url);
-  const browser = await launch(false);
+  const window = await startLogin(url);
   try {
-    const context = await openContext(browser, { ...contextOptions(origin, await readLogin(origin)), viewport: null });
-    const page = await openPage(context);
-    await page.goto(url, { waitUntil: 'commit' }).catch(() => { throw new Stop(`Could not open ${url}. Is your server running?`); });
     console.log('Log in in the window that opened. When you can see your page, come back here and press Enter.');
     const input = createInterface({ input: process.stdin });
-    const answered = await Promise.race([
-      new Promise<boolean>((done) => { input.once('line', () => done(true)); input.once('close', () => done(false)); }),
-      new Promise<boolean>((done) => { page.once('close', () => done(false)); browser.once('disconnected', () => done(false)); }),
-    ]);
+    await Promise.race([new Promise((done) => { input.once('line', done); input.once('close', done); }), window.closed]);
     input.close();
-    if (!answered) throw new Stop('The login was not saved. Keep the window open, and press Enter here when you are logged in.');
-    if (new URL(page.url()).origin !== origin) throw new Stop(`The login was not saved, because the window is on ${new URL(page.url()).origin}. Finish logging in until you are back on ${origin}.`);
-    const session = await page.evaluate(() => Object.fromEntries(Object.keys(sessionStorage).map((k) => [k, sessionStorage.getItem(k)!])));
-    const file = await saveLogin(context, origin, session);
-    console.log(`Saved to ${file}\nThis file works like a password, so do not share it. To delete it: npx breakmyui logout ${origin}`);
+    const file = await window.save();
+    console.log(`Saved to ${file}\nThis file works like a password, so do not share it. To delete it: npx breakmyui logout ${window.origin}`);
   } finally {
-    await close(browser);
+    await window.close();
   }
 }
+
+async function ui(values: { port?: string; 'no-open'?: boolean; parallel?: string; timeout?: string }) {
+  const url = await startServer({ port: values.port === undefined ? undefined : number(values.port, 0, '--port'), ...limits(values) });
+  console.log(`BreakMyUI is running at ${url}\nKeep this window open while you use it. Press Ctrl+C to stop.`);
+  if (!values['no-open']) openInBrowser(url);
+  await new Promise(() => {});
+}
+
+const limits = (v: { parallel?: string; timeout?: string }) => ({
+  parallel: number(v.parallel, Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))), '--parallel'),
+  limitMs: number(v.timeout, 75, '--timeout') * 1000,
+});
 
 function print(run: Run) {
   console.log(`\n${color('bold', headline(run))}  ${color('dim', run.url)}\n`);
@@ -97,8 +97,7 @@ function print(run: Run) {
 async function test(url: string, values: Record<string, unknown>) {
   const v = values as { modes?: string; call?: string[]; allow?: string[]; out?: string; 'save-tests'?: string; json?: boolean; parallel?: string; timeout?: string };
   const modes = modesFrom(v.modes);
-  const parallel = number(v.parallel, Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))), '--parallel');
-  const limitMs = number(v.timeout, 75, '--timeout') * 1000;
+  const { parallel, limitMs } = limits(v);
   const saved = await readLogin(new URL(url).origin);
   const live = process.stderr.isTTY && !v.json;
   const say = (text: string) => { if (live) process.stderr.write(`\r\x1b[K${text}`); };
@@ -109,6 +108,8 @@ async function test(url: string, values: Record<string, unknown>) {
   let run: Run;
   try {
     run = await runPage(browser, { url, modes, calls: v.call ?? [], allow: v.allow ?? [], login: saved, parallel, limitMs, onProgress: (r) => say(`${r.step} of ${r.total} checks done`) });
+  } catch (error) {
+    throw error instanceof Stop && error.needsLogin ? new Stop(`${error.message}\n  npx breakmyui login ${url}`) : error;
   } finally {
     say('');
     await close(browser);
@@ -146,13 +147,16 @@ async function main() {
     allowPositionals: true,
     options: {
       modes: { type: 'string' }, call: { type: 'string', multiple: true }, allow: { type: 'string', multiple: true }, out: { type: 'string' },
-      'save-tests': { type: 'string' }, json: { type: 'boolean' }, parallel: { type: 'string' }, timeout: { type: 'string' },
+      'save-tests': { type: 'string' }, json: { type: 'boolean' }, parallel: { type: 'string' }, timeout: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     },
   });
   if (values.version) return void console.log(VERSION);
-  if (values.help || !positionals.length) return void console.log(HELP);
   const [first, second] = positionals;
+  if (values.help) return void console.log(HELP);
+  // Scripts and AI tools have no use for a page that waits for clicks.
+  if (first === 'ui' && positionals.length === 1 || !first && process.stdout.isTTY) return ui(values);
+  if (!first) return void console.log(HELP);
   const command = first === 'login' || first === 'logout' ? first : null;
   if (positionals.length > (command ? 2 : 1)) throw new Stop('Test one page at a time.');
   const url = address(command ? second : first);

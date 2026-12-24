@@ -4,7 +4,10 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /** A message for the person running the command, with no stack trace. */
-export class Stop extends Error {}
+export class Stop extends Error {
+  needsLogin: boolean;
+  constructor(message: string, needsLogin = false) { super(message); this.needsLogin = needsLogin; }
+}
 
 export class TooSlow extends Error {}
 
@@ -40,6 +43,8 @@ export async function launch(headless = true): Promise<Browser> {
 
 /** Returns null when a browser started but did not get ready in time. */
 async function start(headless: boolean): Promise<Browser | null> {
+  // For automated tests, which should not open windows.
+  headless ||= !!process.env.BREAKMYUI_HEADLESS;
   // Prefer a browser that is already installed, so nothing has to be downloaded.
   const reasons: string[] = [];
   for (const channel of ['chrome', 'msedge', undefined]) {

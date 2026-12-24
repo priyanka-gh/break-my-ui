@@ -3,6 +3,14 @@
 Shows how a web page breaks when its data is empty, failing, slow or very long, when the user is logged out or lacks permission, when its language changes, or when its forms are used in unexpected ways.
 
 ```sh
+npx breakmyui
+```
+
+This opens BreakMyUI in your browser. Enter the address of a page in your running app, click **Break this page**, and see each problem with a picture. **Show me live** opens the broken page in a window, so you can look around. Press Ctrl+C in the terminal when you are done.
+
+To skip that and work in the terminal, give the address:
+
+```sh
 npx breakmyui localhost:3000/orders
 ```
 
@@ -29,6 +37,8 @@ Log in in the window that opens, then press Enter in the terminal. Later runs on
 | `--save-tests file.spec.ts` | Also save the Data checks as Playwright tests |
 | `--json` | Print the results as JSON |
 | `--parallel 2` | Run fewer or more checks at the same time |
+| `--port 5000` | Use another port for the browser version (normally 4747) |
+| `--no-open` | Do not open the browser version by itself |
 | `--timeout 30` | Seconds before a page counts as frozen |
 
 It exits with 0 when there are no problems, 1 when there are, and 2 when the page could not be tested, so it can be used in CI. "Check this" results do not count as problems.
@@ -50,7 +60,7 @@ node dist-cli/cli.js localhost:4173/orders
 
 ## The Chrome extension
 
-The same checks also run as an extension, inside the browser you already use. It adds replaying a problem, writing your own responses, and entering your design system.
+The same checks also run as an extension, inside the browser you already use. It adds writing your own responses, and entering your design system.
 
 1. Run `npm install` and `npm run build`.
 2. Open `chrome://extensions` and turn on **Developer mode**.
@@ -90,6 +100,7 @@ Input fills in up to 3 visible forms and presses their submit buttons. From the 
 | `src/page/design.ts` | Compares colours, spacing and type |
 | `src/page/forms.ts` | Fills in and submits forms |
 | `src/cli/` | The command: runs each check in its own browser session, writes the report, saves logins |
+| `src/cli/server.ts`, `src/ui/` | The browser version. Its server answers only this computer, and only its own page |
 | `src/shared/plan.ts` | Decides which checks to run |
 | `src/background.ts` | The extension's version of the same job. Loads the normal page, then each state in turn, and takes screenshots |
 | `src/shared/evaluate.ts` | The rules that decide what counts as a problem |

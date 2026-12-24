@@ -6,6 +6,8 @@ if (process.argv.includes('--cli')) {
   const { version } = JSON.parse(await readFile('package.json', 'utf8'));
   await rm('dist-cli', { recursive: true, force: true });
   await build({ entryPoints: { page: 'src/page/main.ts' }, outdir: 'dist-cli', bundle: true, format: 'iife', target: 'chrome116', logLevel: 'info' });
+  await build({ entryPoints: { ui: 'src/ui/main.tsx' }, outdir: 'dist-cli', bundle: true, minify: true, format: 'iife', target: 'chrome123', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'info' });
+  await cp('src/ui/ui.css', 'dist-cli/ui.css');
   await build({
     entryPoints: { cli: 'src/cli/main.ts' }, outdir: 'dist-cli', bundle: true, format: 'esm', platform: 'node', target: 'node20',
     external: ['playwright-core'], banner: { js: '#!/usr/bin/env node' }, define: { VERSION: JSON.stringify(version) }, logLevel: 'info',
