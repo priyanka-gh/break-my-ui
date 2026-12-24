@@ -35,7 +35,7 @@ createServer((req, res) => {
   if (pathname === '/slow.png') return void setTimeout(() => send('html', '', 404), 20_000);
   if (pathname === '/app.js') return send('js', script);
   if (pathname === '/demo.css') return send('css', css);
-  if (['/', '/orders', '/fixed', '/saved', '/session', '/signin', '/loop', '/db', '/lang', '/lang-fixed', '/form', '/form-fixed', '/form-classic', '/access', '/access-fixed', '/design', '/design-fixed', '/freeze', '/hash', '/retry', '/static'].includes(pathname)) return send('html', page);
+  if (['/', '/orders', '/fixed', '/saved', '/session', '/signin', '/members', '/loop', '/db', '/lang', '/lang-fixed', '/form', '/form-fixed', '/form-classic', '/access', '/access-fixed', '/design', '/design-fixed', '/freeze', '/hash', '/retry', '/static'].includes(pathname)) return send('html', page);
   send('html', 'Not found', 404);
 }).listen(port, 'localhost', () => {
   console.log(`Broken page: http://localhost:${port}/orders`);

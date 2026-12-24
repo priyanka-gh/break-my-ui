@@ -1,6 +1,18 @@
 import { build, context } from 'esbuild';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 
+// The command line version: one file for Node, and one that runs in the page.
+if (process.argv.includes('--cli')) {
+  const { version } = JSON.parse(await readFile('package.json', 'utf8'));
+  await rm('dist-cli', { recursive: true, force: true });
+  await build({ entryPoints: { page: 'src/page/main.ts' }, outdir: 'dist-cli', bundle: true, format: 'iife', target: 'chrome116', logLevel: 'info' });
+  await build({
+    entryPoints: { cli: 'src/cli/main.ts' }, outdir: 'dist-cli', bundle: true, format: 'esm', platform: 'node', target: 'node20',
+    external: ['playwright-core'], banner: { js: '#!/usr/bin/env node' }, define: { VERSION: JSON.stringify(version) }, logLevel: 'info',
+  });
+  process.exit();
+}
+
 const test = process.argv.includes('--test');
 const out = test ? 'dist-test' : 'dist';
 

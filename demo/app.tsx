@@ -256,8 +256,19 @@ function FreezingOrders() {
   return <h1>Orders: {count}</h1>;
 }
 
-const pages: Record<string, React.ReactNode> = { '/freeze': <FreezingOrders />, '/hash': <HashApp />, '/retry': <RetryingOrders />, '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
-  '/session': <Session onExpired={() => { location.href = '/signin'; }} />, '/signin': <h1>Please sign in</h1>,
+/** Needs both a cookie and something kept only in this tab. */
+const signedIn = () => document.cookie.includes('user=asha') && sessionStorage.getItem('tab') === 'open';
+function Members() {
+  if (!signedIn()) { location.href = '/signin'; return null; }
+  return <FixedOrders />;
+}
+function SignIn() {
+  const enter = () => { document.cookie = 'user=asha; path=/'; sessionStorage.setItem('tab', 'open'); location.href = '/members'; };
+  return <><h1>Please sign in</h1><button onClick={enter}>Sign in</button></>;
+}
+
+const pages: Record<string, React.ReactNode> = { '/members': <Members />, '/freeze': <FreezingOrders />, '/hash': <HashApp />, '/retry': <RetryingOrders />, '/fixed': <FixedOrders />, '/saved': <SavedOrders />,
+  '/session': <Session onExpired={() => { location.href = '/signin'; }} />, '/signin': <SignIn />,
   '/loop': <Session onExpired={() => { location.href = '/loop?again'; }} />, '/db': <DatabaseOrders />,
   '/lang': <Settings broken />, '/lang-fixed': <Settings />,
   '/form': <MessageForm broken />, '/form-fixed': <MessageForm />, '/form-classic': <ClassicForm />,

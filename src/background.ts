@@ -1,4 +1,5 @@
-import { evaluate, keepsReloading, skipReason } from './shared/evaluate.ts';
+import { keepsReloading, skipReason } from './shared/evaluate.ts';
+import { judge, noCallsReason, planChecks, readBaseline } from './shared/plan.ts';
 import { NO_RULES, type DesignRules } from './shared/design.ts';
 import {
   allowKey, CONFIG_KEY, designKey, DROP_KEY, FAILURES, routeOf, runKey, savedKey, scenariosKey, stateInfo, STATES,
@@ -14,12 +15,6 @@ class Frozen extends Error {
 declare const PAGE_LIMIT_MS: number;
 
 const newToken = () => `${Date.now()}-${crypto.randomUUID()}`;
-
-/** Longer than the longest usual pause between retries, which is 4 seconds. */
-const RETRY_GAP_MS = 5000;
-
-/** Keeps runs on pages with many calls to a sensible length. */
-const MAX_CALLS = 5;
 
 const active = new Map<number, { stopped: boolean }>();
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -201,49 +196,18 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
     const tooLarge = await load(tabId, config('baseline', expected));
     const base = await settle(tabId);
     guard();
-    run.blocked = base.blocked;
-    const working = base.calls.filter((c) => c.status >= 200 && c.status < 300);
-    run.calls = working;
-    run.targets = working.map((c) => c.key).filter((k) => !only || only.includes(k));
-    run.longKeys = base.longKeys;
-    run.baseIndicators = base.indicators;
-    const notes: string[] = [];
-    if (!run.targets.length && modes.includes('data')) {
-      const reason = base.calls.length
-        ? 'The API calls on this page are already failing. Get the normal page working, then try again.'
-        : 'This page made no JSON GET calls from the browser. Data loaded on the server or through GraphQL is not supported yet.';
-      if (modes.every((m) => m === 'data')) {
-        run.status = 'nocalls';
-        run.message = reason;
-        return;
-      }
-      notes.push(`Data checks were skipped. ${reason}`);
+    readBaseline(run, base, only && ((key) => only.includes(key)));
+    if (!run.targets.length && modes.every((m) => m === 'data')) {
+      run.status = 'nocalls';
+      run.message = noCallsReason(base);
+      return;
     }
     run.baselineShot = await screenshot(tabId);
     run.screenshotsMissing = !run.baselineShot;
 
-    // One call at a time, or the first failure on the page hides all the others.
-    const plan: { state: StateId; name: string; targets: string[]; scenario?: Scenario }[] = [];
-    for (const { id: state, name, mode } of STATES) {
-      if (!modes.includes(mode)) continue;
-      if (state === 'scenario') {
-        for (const s of await scenariosFor(run.origin, run.path)) if (run.targets.includes(s.call)) plan.push({ state, name: s.name, targets: [s.call], scenario: s });
-        continue;
-      }
-      if (mode === 'input' && !base.forms) continue;
-      if (mode !== 'data') {
-        plan.push({ state, name, targets: [] });
-        continue;
-      }
-      if (!run.targets.length) continue;
-      const each = state === 'empty' ? working.filter((c) => c.hasItems && run.targets.includes(c.key)).map((c) => c.key) : run.targets;
-      if (state === 'long' || state === 'loggedout' || each.length < 2) plan.push({ state, name, targets: each.length ? each : run.targets });
-      else plan.push(...each.slice(0, MAX_CALLS).map((key) => ({ state, name, targets: [key] })));
-    }
+    const { plan, notes } = planChecks(run, base, modes, await scenariosFor(run.origin, run.path), 'pick a call above to test another');
     run.total = plan.length;
     if (tooLarge.length) notes.push(`These databases were too large to copy, so the app started with them empty: ${tooLarge.join(', ')}.`);
-    if (modes.includes('input') && !base.forms) notes.push('Input checks were skipped, because no form was visible when the page loaded.');
-    if (modes.includes('data') && run.targets.length > MAX_CALLS) notes.push( `This page makes ${run.targets.length} calls. Only the first ${MAX_CALLS} were tested one by one; pick a call above to test another.`);
     run.message = notes.join(' ');
 
     for (const { state, name, targets, scenario } of plan) {
@@ -260,26 +224,21 @@ async function runChecks(tabId: number, modes: ModeId[], only?: string[]) {
       }
       const current = { ...config(state, targets), scenario };
       await load(tabId, current);
-      let snap = await settle(tabId).catch((error) => {
+      const first = await settle(tabId).catch((error) => {
         if (error instanceof KeepsReloading) return null;
         throw error;
       });
       guard();
-      if (!snap) {
+      if (!first) {
         run.results.push({ id, ...own, targets, ...keepsReloading(state) });
         await calm(tabId, current);
         continue;
       }
       const failing = scenario ? scenario.status >= 400 : !!FAILURES[state];
-      let verdict = evaluate(state, base, snap, failing);
-      // Data libraries often retry a failed call for several seconds before they
-      // tell the user, and may then show the message only briefly.
-      for (let i = 0; i < 30 && failing && verdict.status !== 'passed' && snap.hits && snap.sinceHit < RETRY_GAP_MS; i++) {
-        await wait(400);
+      const { verdict, snap } = await judge(state, base, first, failing, () => {
         guard();
-        snap = await inPage(tabId, () => window.__breakMyUI!.peek()).catch(() => settle(tabId));
-        verdict = evaluate(state, base, snap, failing);
-      }
+        return inPage(tabId, () => window.__breakMyUI!.peek()).catch(() => settle(tabId));
+      });
       const result: StateResult = { id, ...own, targets, ...verdict, screenshot: await screenshot(tabId) };
       run.results.push(result);
       // What a form tried to send is a finding, not a call to consider allowing.

@@ -8,5 +8,6 @@ export default defineConfig({
   fullyParallel: true,
   workers: 3,
   use: { actionTimeout: 10_000 },
-  webServer: { command: 'node demo/server.mjs', url: 'http://localhost:4199/orders', env: { PORT: '4199' }, reuseExistingServer: false },
+  // The command line tests have a server of their own, because they count every write it receives.
+  webServer: ['4199', '4198'].map((PORT) => ({ command: 'node demo/server.mjs', url: `http://localhost:${PORT}/orders`, env: { PORT }, reuseExistingServer: false })),
 });

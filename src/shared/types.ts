@@ -67,6 +67,8 @@ export interface PageConfig {
   baseIndicators: number;
   design: DesignRules;
   scenario?: Scenario;
+  /** The browser session exists only for this test, so there is nothing to protect or reset. */
+  isolated?: boolean;
 }
 
 export interface Call {

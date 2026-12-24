@@ -29,7 +29,7 @@ function install() {
 
   if (config?.state === 'keyboard') watchClicks();
   try {
-    if (config) useCopies(config.token);
+    if (config && !config.isolated) useCopies(config.token);
     if (config?.state === 'language') askForOtherLanguage();
     const drop = sessionStorage.getItem(DROP_KEY);
     sessionStorage.removeItem(DROP_KEY);
@@ -512,7 +512,7 @@ function install() {
   // ---- Banner ----
 
   function showBanner() {
-    if (!config || config.state === 'baseline') return;
+    if (!config || config.isolated || config.state === 'baseline') return;
     // Outside <body>, so it is never read as part of the page.
     const host = document.createElement('breakmyui-banner');
     const shadow = host.attachShadow({ mode: 'open' });
