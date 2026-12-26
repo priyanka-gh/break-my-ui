@@ -161,3 +161,15 @@ test('short messages and other loading words are understood', () => {
   assert.ok(isLoadingLine('Popular tags are downloading...'));
   assert.ok(!isLoadingLine('Downloading music is legal in some countries'));
 });
+
+test('knows other ways of asking someone to wait', () => {
+  for (const line of ['Getting things ready…', 'Preparing your dashboard...', 'Just a moment', 'Hang on…']) assert.ok(isLoadingLine(line), line);
+  for (const line of ['King…', 'Getting started', 'Running shoes', 'A moment in history is a very long title that goes on']) assert.ok(!isLoadingLine(line), line);
+});
+
+test('does not say a check went well when it found a problem', () => {
+  const slow = evaluate('slow', snap({ indicators: 1 }), snap({ indicators: 1, lines: ['Orders'] }));
+  assert.equal(slow.status, 'problem');
+  assert.equal(slow.note, '');
+  assert.equal(evaluate('slow', snap(), snap({ indicators: 1 })).note, 'A loading indicator appeared.');
+});

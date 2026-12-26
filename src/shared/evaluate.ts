@@ -4,8 +4,10 @@ export type Verdict = Pick<StateResult, 'state' | 'status' | 'problems' | 'error
 
 const ERROR_WORDS = /error|fail|wrong|could ?n[o']t|couldn’t|unable|try again|retry|problem|unavailable|sorry|can[’']?t|cannot|offline/i;
 const LOADING_LINE = /^(loading|downloading|fetching|updating|refreshing|retrieving|searching|please wait)\b|\b(loading|downloading|fetching|updating|refreshing|retrieving|searching)\s*(\.{2,}|…)?$/i;
+/** Other ways of asking someone to wait, such as "Getting things ready…" or "Just a moment". */
+const WAITING_LINE = /^\p{L}{2,}ing\b.*(\.{2,}|…)$|^((just )?(a|one) (moment|second|sec)|hang on|hold on|almost (there|ready))\b/iu;
 /** Short status lines only, so prose that mentions loading does not count. */
-export const isLoadingLine = (line: string) => line.length <= 40 && LOADING_LINE.test(line);
+export const isLoadingLine = (line: string) => line.length <= 40 && (LOADING_LINE.test(line) || WAITING_LINE.test(line));
 
 const SIGN_IN_WORDS = /sign(ed)? ?(in|out)|log(ged)? ?(in|out)|session|expired|unauthori[sz]ed/i;
 const ACCESS_WORDS = /permission|access|allowed|authori[sz]ed|forbidden|denied|admin/i;
@@ -59,7 +61,8 @@ export function evaluate(state: StateId, base: Snapshot, now: Snapshot, failing 
       problems.push(problem('Uncaught error', 'The page threw an error it did not handle.', 'Handle this response without an uncaught error.'));
     }
     const status = problems.some((p) => p.severity === 'problem') ? 'problem' : problems.length ? 'check' : 'passed';
-    return { state, status, problems, errors, note };
+    // The notes describe a check that went well.
+    return { state, status, problems, errors, note: problems.length ? '' : note };
   };
 
   if (now.findings) {

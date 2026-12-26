@@ -83,6 +83,53 @@ export function findOverflow(nodes: Text[], visible: Visible, vertical = false):
 }
 
 const FLIP_SLACK = 16;
+const displayOf = (el: Element) => getComputedStyle(el).display;
+const inLine = (node: Node | null): node is ChildNode => node instanceof Text || node instanceof Comment || (node instanceof Element && displayOf(node).startsWith('inline'));
+
+/** Text kept only for screen readers is squeezed into a tiny box on purpose. */
+function forScreenReaders(node: Text) {
+  for (let el = node.parentElement; el && el !== document.body; el = el.parentElement) {
+    if (displayOf(el) === 'inline') continue;
+    const { width, height } = el.getBoundingClientRect();
+    if (width <= 2 || height <= 2) return true;
+  }
+  return false;
+}
+
+/**
+ * Each box on the way from <body> to the text, with the box around it.
+ * English words in one line keep their order even on a right-to-left page,
+ * so everything in a line is compared as one piece.
+ */
+function pairsToCompare(nodes: Text[]) {
+  const pairs = new Map<Element | Range, { outer: Element; part: Element | Range; owner: Element }>();
+  const lines = new Map<Node, Range>();
+  const lineOf = (node: ChildNode) => {
+    let [first, last] = [node, node];
+    while (inLine(first.previousSibling)) first = first.previousSibling;
+    while (inLine(last.nextSibling)) last = last.nextSibling;
+    let line = lines.get(first);
+    if (!line) {
+      line = document.createRange();
+      line.setStartBefore(first);
+      line.setEndAfter(last);
+      lines.set(first, line);
+    }
+    return line;
+  };
+  for (const node of nodes) {
+    for (let at: Text | Element = node; at !== document.body; at = at.parentElement!) {
+      const parent: Element = at.parentElement!;
+      const together = inLine(at);
+      if (together ? displayOf(parent) === 'inline' : !(at as Element).getBoundingClientRect().width) continue;
+      let outer = parent;
+      while (outer !== document.body && (displayOf(outer) === 'inline' || !outer.getBoundingClientRect().width)) outer = outer.parentElement!;
+      const part = together ? lineOf(at) : (at as Element);
+      if (!pairs.has(part)) pairs.set(part, { outer, part, owner: together ? parent : (at as Element) });
+    }
+  }
+  return [...pairs.values()];
+}
 
 /** Sets the page to right to left and compares where text ends up with a mirror image. */
 export async function flipPage(nodes: Text[], describe: (el: Element) => string, wait: (ms: number) => Promise<void>): Promise<Flip | null> {
@@ -90,18 +137,12 @@ export async function flipPage(nodes: Text[], describe: (el: Element) => string,
   if (getComputedStyle(document.documentElement).direction === 'rtl' || getComputedStyle(document.body).direction === 'rtl') return { ...flip, already: true };
   const width = document.documentElement.clientWidth;
   const onScreen = (r: DOMRect) => r.width > 0 && r.right > 0 && r.left < width;
-  const before = nodes.map((node) => ({ node, rect: rectOf(node) })).filter(({ node, rect }) => onScreen(rect) && !node.parentElement!.closest('[dir="ltr"]'));
+  const before = nodes.map((node) => ({ node, rect: rectOf(node) })).filter(({ node, rect }) => onScreen(rect) && !node.parentElement!.closest('[dir="ltr"]') && !forScreenReaders(node));
   if (!before.length) return null;
-  // The path from <body> down to the text, leaving out elements with no box of their own.
-  const chainOf = (node: Text) => {
-    const chain: (Element | Text)[] = [node];
-    for (let el = node.parentElement; el; el = el === document.body ? null : el.parentElement) if (el.getBoundingClientRect().width > 0) chain.unshift(el);
-    return chain;
-  };
-  const boxOf = (part: Element | Text) => (part instanceof Text ? rectOf(part) : part.getBoundingClientRect());
-  const paths = before.map(({ node }) => chainOf(node));
-  const was = new Map<Element | Text, DOMRect>();
-  for (const part of new Set(paths.flat())) was.set(part, boxOf(part));
+  const boxOf = (part: Element | Range) => part.getBoundingClientRect();
+  const pairs = pairsToCompare(before.map(({ node }) => node));
+  const was = new Map<Element | Range, DOMRect>();
+  for (const part of new Set(pairs.flatMap((p) => [p.outer, p.part]))) was.set(part, boxOf(part));
 
   document.documentElement.dir = 'rtl';
   await wait(500);
@@ -114,14 +155,12 @@ export async function flipPage(nodes: Text[], describe: (el: Element) => string,
   // Compare each part with its container, so one fixed sidebar does not blame everything beside it.
   const near = (a: number, b: number) => Math.abs(a - b) <= FLIP_SLACK;
   const stayed = new Set<Element>();
-  for (const path of paths) {
-    if (!path.at(-1)!.isConnected) continue;
-    for (let i = 1; i < path.length; i++) {
-      const [outer, part] = [path[i - 1]!, path[i]!];
-      const [o, p] = [was.get(outer)!, was.get(part)!];
-      const [o2, p2] = [boxOf(outer), boxOf(part)];
-      if (!near(p.left - o.left, o2.right - p2.right) && !near(o.right - p.right, p2.left - o2.left)) stayed.add(part instanceof Text ? part.parentElement! : part);
-    }
+  for (const { outer, part, owner } of pairs) {
+    if (!owner.isConnected) continue;
+    const [o, p] = [was.get(outer)!, was.get(part)!];
+    const [o2, p2] = [boxOf(outer), boxOf(part)];
+    if (!p2.width) continue;
+    if (!near(p.left - o.left, o2.right - p2.right) && !near(o.right - p.right, p2.left - o2.left)) stayed.add(owner);
   }
   return { already: false, stayed: [...new Set([...stayed].map(describe))], offscreen: [...offscreen].slice(0, 3) };
 }

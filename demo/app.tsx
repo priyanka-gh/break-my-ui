@@ -143,6 +143,8 @@ function Settings({ broken }: { broken?: boolean }) {
       <p>{t.intro}</p>
       {/* Bug: this text never went into the translations. */}
       <p>{broken ? 'Need help?' : t.help}</p>
+      {/* English words in one line keep their order when the page flips, which is correct. */}
+      {!broken && <p><span>{t.title}</span> <b>{t.intro}</b> <a href="#help">{t.help}</a><span className="only-heard">{t.save}</span></p>}
     </div>
   );
 }
