@@ -1,6 +1,6 @@
 {
   "name": "breakmyui",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "license": "MIT",
   "type": "module",
   "description": "Shows how a web page breaks when its data is empty, failing, slow or very long.",
